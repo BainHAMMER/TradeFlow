@@ -28,6 +28,7 @@ local confirmingAhComm = nil
 local pendingAhBid = nil
 local ahMoney = nil
 local pendingAhPosts = {}
+local pendingOwnedQuery = false
 local lastViewedAhItemKey = nil
 local merchantMoney = 0
 local merchantBagSnap = nil
@@ -94,6 +95,167 @@ local function EnsureCashflowArchiveDB()
 		earned = 0,
 	}
 	return ns.realmDB.cashflowArchive
+end
+
+local function EnsurePendingAhGoldDB()
+	if not ns.realmDB then
+		return nil
+	end
+	ns.realmDB.pendingAhGold = ns.realmDB.pendingAhGold or {}
+	return ns.realmDB.pendingAhGold
+end
+
+local function GetCharPendingAhGoldEntry(create)
+	local db = EnsurePendingAhGoldDB()
+	if not db then
+		return nil
+	end
+	local cKey = ns.CharKey and ns:CharKey() or ""
+	if cKey == "" then
+		return nil
+	end
+	local entry = db[cKey]
+	if not entry and create then
+		entry = {
+			activeGross = 0,
+			activeNet = 0,
+			activeCount = 0,
+			ahSoldGross = 0,
+			ahSoldNet = 0,
+			ahSoldCount = 0,
+			ahTs = 0,
+			mailSoldNet = 0,
+			mailSoldCount = 0,
+			mailTs = 0,
+		}
+		db[cKey] = entry
+	end
+	return entry
+end
+
+local function RequestOwnedAuctionsIfReady()
+	if not pendingOwnedQuery then
+		return
+	end
+	if not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) then
+		pendingOwnedQuery = false
+		return
+	end
+	if not (C_AuctionHouse and C_AuctionHouse.QueryOwnedAuctions) then
+		pendingOwnedQuery = false
+		return
+	end
+	if C_AuctionHouse.IsThrottledMessageSystemReady and not C_AuctionHouse.IsThrottledMessageSystemReady() then
+		return
+	end
+	pendingOwnedQuery = false
+	pcall(C_AuctionHouse.QueryOwnedAuctions, {})
+end
+
+local function ScanOwnedAuctionsPending()
+	if not (C_AuctionHouse and C_AuctionHouse.GetNumOwnedAuctions and C_AuctionHouse.GetOwnedAuctionInfo) then
+		return
+	end
+	local entry = GetCharPendingAhGoldEntry(true)
+	if not entry then
+		return
+	end
+	local soldStatus = (Enum and Enum.AuctionStatus and Enum.AuctionStatus.Sold) or 1
+	local activeGross, activeNet, activeCount = 0, 0, 0
+	local ahSoldGross, ahSoldNet, ahSoldCount = 0, 0, 0
+	local n = C_AuctionHouse.GetNumOwnedAuctions() or 0
+	for i = 1, n do
+		local info = C_AuctionHouse.GetOwnedAuctionInfo(i)
+		if info then
+			local qty = math.max(1, tonumber(info.quantity) or 1)
+			local unitPrice = (tonumber(info.buyoutAmount) and info.buyoutAmount > 0 and info.buyoutAmount)
+				or tonumber(info.bidAmount) or 0
+			local gross = unitPrice * qty
+			local net = math.floor(gross * 0.95 + 0.5)
+			if info.status == soldStatus then
+				ahSoldGross = ahSoldGross + gross
+				ahSoldNet = ahSoldNet + net
+				ahSoldCount = ahSoldCount + 1
+			else
+				activeGross = activeGross + gross
+				activeNet = activeNet + net
+				activeCount = activeCount + 1
+			end
+		end
+	end
+	entry.activeGross = activeGross
+	entry.activeNet = activeNet
+	entry.activeCount = activeCount
+	entry.ahSoldGross = ahSoldGross
+	entry.ahSoldNet = ahSoldNet
+	entry.ahSoldCount = ahSoldCount
+	entry.ahTs = time and time() or 0
+	RefreshProfitLogUI()
+end
+
+function ns:GetPendingAhGoldSummary()
+	local db = EnsurePendingAhGoldDB()
+	local res = {
+		activeGross = 0,
+		activeNet = 0,
+		activeCount = 0,
+		soldNet = 0,
+		soldCount = 0,
+		ahSoldNet = 0,
+		ahSoldCount = 0,
+		mailSoldNet = 0,
+		mailSoldCount = 0,
+		byChar = {},
+	}
+	if not db then
+		return res
+	end
+	local now = time and time() or 0
+	for charKey, e in pairs(db) do
+		if type(e) == "table" then
+			local aGross = math.max(0, tonumber(e.activeGross) or 0)
+			local aNet = math.max(0, tonumber(e.activeNet) or 0)
+			local aCnt = math.max(0, tonumber(e.activeCount) or 0)
+			local mNet = math.max(0, tonumber(e.mailSoldNet) or 0)
+			local mCnt = math.max(0, tonumber(e.mailSoldCount) or 0)
+			local ahTs = tonumber(e.ahTs) or 0
+			local mailTs = tonumber(e.mailTs) or 0
+			local ahTransitStillValid = (ahTs > 0)
+				and (now == 0 or (now - ahTs) < 4200)
+				and not (mailTs > ahTs and (mailTs - ahTs) >= 3600)
+			local sAhNet = ahTransitStillValid and math.max(0, tonumber(e.ahSoldNet) or 0) or 0
+			local sAhCnt = ahTransitStillValid and math.max(0, tonumber(e.ahSoldCount) or 0) or 0
+			local charSoldNet = mNet + sAhNet
+			local charSoldCnt = mCnt + sAhCnt
+
+			res.activeGross = res.activeGross + aGross
+			res.activeNet = res.activeNet + aNet
+			res.activeCount = res.activeCount + aCnt
+			res.ahSoldNet = res.ahSoldNet + sAhNet
+			res.ahSoldCount = res.ahSoldCount + sAhCnt
+			res.mailSoldNet = res.mailSoldNet + mNet
+			res.mailSoldCount = res.mailSoldCount + mCnt
+			res.soldNet = res.soldNet + charSoldNet
+			res.soldCount = res.soldCount + charSoldCnt
+
+			if aNet > 0 or charSoldNet > 0 then
+				res.byChar[#res.byChar + 1] = {
+					charKey = charKey,
+					activeGross = aGross,
+					activeNet = aNet,
+					activeCount = aCnt,
+					soldNet = charSoldNet,
+					soldCount = charSoldCnt,
+					ahSoldNet = sAhNet,
+					mailSoldNet = mNet,
+				}
+			end
+		end
+	end
+	table.sort(res.byChar, function(a, b)
+		return (a.charKey or "") < (b.charKey or "")
+	end)
+	return res
 end
 
 local function TrimCraftLog(log)
@@ -1508,10 +1670,47 @@ local function FlushPendingMailSales(now)
 	end
 end
 
+local function ScanMailPendingGold()
+	if not (GetInboxNumItems and GetInboxHeaderInfo) then
+		return
+	end
+	local entry = GetCharPendingAhGoldEntry(true)
+	if not entry then
+		return
+	end
+	local subjPat = GetAuctionSoldSubjectPattern()
+	local totalMoney, totalCount = 0, 0
+	local n = GetInboxNumItems() or 0
+	for i = 1, n do
+		local _, _, _, subject, money = GetInboxHeaderInfo(i)
+		if money and money > 0 then
+			local isSeller = false
+			if GetInboxInvoiceInfo then
+				local ok, iType = pcall(GetInboxInvoiceInfo, i)
+				if ok and iType == "seller" then
+					isSeller = true
+				end
+			end
+			if not isSeller and subjPat and type(subject) == "string" and subject:match(subjPat) then
+				isSeller = true
+			end
+			if isSeller then
+				totalMoney = totalMoney + money
+				totalCount = totalCount + 1
+			end
+		end
+	end
+	entry.mailSoldNet = totalMoney
+	entry.mailSoldCount = totalCount
+	entry.mailTs = time and time() or 0
+	RefreshProfitLogUI()
+end
+
 local function CheckMailSellerUpdate(now)
 	if not (MailFrame and MailFrame:IsShown()) then
 		return
 	end
+	ScanMailPendingGold()
 	local curSnap = BuildMailSellerSnap()
 	if mailSellerSnap and curSnap then
 		for key, prevCount in pairs(mailSellerSnap.counts) do
@@ -1541,6 +1740,8 @@ for _, ev in ipairs({
 	"PLAYER_LOGIN",
 	"AUCTION_HOUSE_SHOW",
 	"AUCTION_HOUSE_CLOSED",
+	"AUCTION_HOUSE_THROTTLED_SYSTEM_READY",
+	"OWNED_AUCTIONS_UPDATED",
 	"ITEM_SEARCH_RESULTS_UPDATED",
 	"COMMODITY_SEARCH_RESULTS_UPDATED",
 	"COMMODITY_PRICE_UPDATED",
@@ -1593,6 +1794,8 @@ txFrame:SetScript("OnEvent", function(_, event, ...)
 	elseif event == "AUCTION_HOUSE_SHOW" then
 		ahMoney = GetMoney and GetMoney() or 0
 		pendingAhPosts = {}
+		pendingOwnedQuery = true
+		RequestOwnedAuctionsIfReady()
 		return
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		pendingAhComm = nil
@@ -1600,7 +1803,13 @@ txFrame:SetScript("OnEvent", function(_, event, ...)
 		pendingAhBid = nil
 		ahMoney = nil
 		pendingAhPosts = {}
+		pendingOwnedQuery = false
 		lastViewedAhItemKey = nil
+	elseif event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
+		RequestOwnedAuctionsIfReady()
+	elseif event == "OWNED_AUCTIONS_UPDATED" then
+		pendingOwnedQuery = false
+		ScanOwnedAuctionsPending()
 	elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
 		lastViewedAhItemKey = nil
 	elseif event == "ITEM_SEARCH_RESULTS_UPDATED" then
@@ -1712,6 +1921,7 @@ txFrame:SetScript("OnEvent", function(_, event, ...)
 		mailMoney = GetMoney and GetMoney() or 0
 		pendingMailMoney = { amount = 0, ts = 0 }
 		pendingMailItems = {}
+		ScanMailPendingGold()
 		mailSellerSnap = BuildMailSellerSnap()
 	elseif event == "MAIL_CLOSED" then
 		FlushPendingMailSales(now)
