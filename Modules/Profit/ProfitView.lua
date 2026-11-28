@@ -530,14 +530,14 @@ function ProfitMod:CreateView(parent)
 	local logTop = CreateFrame("Frame", nil, f)
 	logTop:SetPoint("TOPLEFT", 8, -28)
 	logTop:SetPoint("TOPRIGHT", -8, -28)
-	logTop:SetHeight(24)
+	logTop:SetHeight(44)
 	logTop:Hide()
 	f.logTop = logTop
 	f.logPeriod = "today"
 
 	local modeBtn = CreateFrame("Button", nil, logTop, "UIPanelButtonTemplate")
 	modeBtn:SetSize(106, 20)
-	modeBtn:SetPoint("LEFT", 0, 0)
+	modeBtn:SetPoint("TOPLEFT", 0, -1)
 	modeBtn:SetScript("OnClick", function()
 		if ns.db and ns.db.options then
 			local cur = ns.GetProfitLogMode and ns:GetProfitLogMode() or "craft"
@@ -595,6 +595,64 @@ function ProfitMod:CreateView(parent)
 		GameTooltip:Show()
 	end)
 	summaryHit:SetScript("OnLeave", GameTooltip_Hide)
+
+	local pendingRow = CreateFrame("Frame", nil, logTop)
+	pendingRow:SetPoint("BOTTOMLEFT", 0, 2)
+	pendingRow:SetPoint("BOTTOMRIGHT", 0, 2)
+	pendingRow:SetHeight(16)
+	pendingRow:EnableMouse(true)
+
+	local logPendingPostedText = pendingRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	logPendingPostedText:SetPoint("LEFT", 2, 0)
+	logPendingPostedText:SetJustifyH("LEFT")
+	logPendingPostedText:SetWordWrap(false)
+	f.logPendingPostedText = logPendingPostedText
+
+	local logPendingSoldText = pendingRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	logPendingSoldText:SetPoint("RIGHT", -2, 0)
+	logPendingSoldText:SetPoint("LEFT", logPendingPostedText, "RIGHT", 8, 0)
+	logPendingSoldText:SetJustifyH("RIGHT")
+	logPendingSoldText:SetWordWrap(false)
+	f.logPendingSoldText = logPendingSoldText
+
+	pendingRow:SetScript("OnEnter", function(self)
+		local p = f.pendingGold
+		if not p then
+			return
+		end
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:SetText(L["PROFIT_PENDING_TIP_TITLE"], 1, 0.82, 0)
+		GameTooltip:AddLine(string.format(
+			L["PROFIT_PENDING_TIP_ACTIVE"],
+			ns.FormatMoney(p.activeNet or 0),
+			ns.FormatMoney(p.activeGross or 0),
+			p.activeCount or 0
+		), 1, 0.85, 0.4)
+		GameTooltip:AddLine(string.format(
+			L["PROFIT_PENDING_TIP_AH_SOLD"],
+			ns.FormatMoney(p.ahSoldNet or 0),
+			p.ahSoldCount or 0
+		), 0.4, 1, 0.65)
+		GameTooltip:AddLine(string.format(
+			L["PROFIT_PENDING_TIP_MAIL_SOLD"],
+			ns.FormatMoney(p.mailSoldNet or 0),
+			p.mailSoldCount or 0
+		), 0.4, 1, 0.4)
+		if p.byChar and #p.byChar > 1 then
+			GameTooltip:AddLine(" ")
+			for _, c in ipairs(p.byChar) do
+				GameTooltip:AddDoubleLine(
+					c.charKey,
+					string.format("%s / %s", ns.FormatMoney(c.activeNet or 0), ns.FormatMoney(c.soldNet or 0)),
+					0.8, 0.85, 1, 1, 1, 1
+				)
+			end
+		end
+		GameTooltip:AddLine(" ")
+		GameTooltip:AddLine(L["PROFIT_PENDING_TIP_NOTE"], 0.75, 0.75, 0.75, true)
+		GameTooltip:Show()
+	end)
+	pendingRow:SetScript("OnLeave", GameTooltip_Hide)
 
 	local listBox = CreateFrame("Frame", nil, f, "BackdropTemplate")
 	listBox:SetPoint("TOPLEFT", 8, -78)
@@ -1246,18 +1304,26 @@ function ProfitMod:OnRefresh()
 	f.sniperTop:SetShown(isSniper)
 	f.logTop:SetShown(isLog)
 	f.listBox:ClearAllPoints()
-	f.listBox:SetPoint("TOPLEFT", 8, isLog and -56 or (isSniper and -78 or -98))
+	f.listBox:SetPoint("TOPLEFT", 8, isLog and -76 or (isSniper and -78 or -98))
 	f.listBox:SetPoint("BOTTOMRIGHT", -8, 6)
 
 	if isLog then
 		local summary = ns.GetProfitLogSummary and ns:GetProfitLogSummary(f.logPeriod or "today", logMode) or { entries = {}, craftsTotal = 0, opsTotal = 0, profit = 0 }
 		f.logSummary = summary
+		local pending = ns.GetPendingAhGoldSummary and ns:GetPendingAhGoldSummary() or { activeNet = 0, activeCount = 0, soldNet = 0, soldCount = 0 }
+		f.pendingGold = pending
 		f.modeBtn:SetText((logMode == "cashflow") and L["PROFIT_LOG_MODE_CASH"] or L["PROFIT_LOG_MODE_CRAFT"])
 		f.periodBtn:SetText((f.logPeriod == "today") and L["PROFIT_LOG_TODAY"] or L["PROFIT_LOG_ALL"])
 		if logMode == "cashflow" then
 			f.logSummaryText:SetText(string.format(L["PROFIT_LOG_CASH_SUMMARY"], ns.FormatMoney(summary.profit or 0, true), summary.opsTotal or 0))
 		else
 			f.logSummaryText:SetText(string.format(L["PROFIT_LOG_SUMMARY"], ns.FormatMoney(summary.profit or 0, true), summary.craftsTotal or 0))
+		end
+		if f.logPendingPostedText then
+			f.logPendingPostedText:SetText(string.format(L["PROFIT_PENDING_POSTED_FMT"], ns.FormatMoney(pending.activeNet or 0), pending.activeCount or 0))
+		end
+		if f.logPendingSoldText then
+			f.logPendingSoldText:SetText(string.format(L["PROFIT_PENDING_SOLD_FMT"], ns.FormatMoney(pending.soldNet or 0), pending.soldCount or 0))
 		end
 		f.entries = summary.entries or {}
 		local maxOff = math.max(0, #f.entries - VISIBLE_ROWS)
