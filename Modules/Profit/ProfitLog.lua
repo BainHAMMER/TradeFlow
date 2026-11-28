@@ -41,6 +41,7 @@ local mailMoney = 0
 local mailSellerSnap = nil
 local pendingMailMoney = { amount = 0, ts = 0 }
 local pendingMailItems = {}
+local RefreshProfitLogUI
 
 local function IsProfitEnabled()
 	return not (ns.IsModuleEnabled and not ns:IsModuleEnabled("profit"))
@@ -465,7 +466,7 @@ local function GetRolling24hTimestamp()
 	return 0
 end
 
-local function RefreshProfitLogUI()
+RefreshProfitLogUI = function()
 	if ns.modules and ns.modules.byId and ns.modules.byId["profit"] then
 		local mod = ns.modules.byId["profit"]
 		if mod.view and mod.view:IsVisible() and mod.OnRefresh then
