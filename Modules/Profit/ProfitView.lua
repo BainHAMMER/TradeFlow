@@ -1350,15 +1350,49 @@ function ProfitMod:OnRefresh()
 				ns:EvaluateSnipeItem(t.itemID, true)
 			end
 		end
-		-- Сработавшие хиты всегда наверху списка, отсортированные по величине скидки
-		table.sort(targets, function(a, b)
-			local ha = ns.snipeHits and ns.snipeHits[a.itemID]
-			local hb = ns.snipeHits and ns.snipeHits[b.itemID]
-			if (ha ~= nil) ~= (hb ~= nil) then
-				return ha ~= nil
+		-- Умная сортировка: 1) активные хиты по скидке, 2) активные цели по близости к порогу,
+		-- 3) докупленные / не в очереди (при лимите очереди), 4) на паузе в самом низу.
+		local queueCapOn = ns.IsSnipeQueueCapEnabled and ns:IsSnipeQueueCapEnabled()
+		local sortMeta = {}
+		for _, t in ipairs(targets) do
+			local iid = t.itemID
+			local enabled = (not ns.IsSnipeTargetEnabled) or ns:IsSnipeTargetEnabled(t)
+			local qRem, _, qPending = nil, 0, 0
+			if queueCapOn and ns.GetSnipeQueueRemaining then
+				qRem, _, qPending = ns:GetSnipeQueueRemaining(iid)
 			end
-			if ha and hb and (ha.discountPct or 0) ~= (hb.discountPct or 0) then
-				return (ha.discountPct or 0) > (hb.discountPct or 0)
+			local needed = enabled and ((not queueCapOn) or (qRem or 0) > 0)
+			local hit = needed and ns.snipeHits and ns.snipeHits[iid] or nil
+			local tier
+			if hit then
+				tier = 1
+			elseif needed then
+				tier = 2
+			elseif enabled then
+				tier = (qPending > 0) and 3 or 4
+			else
+				tier = 5
+			end
+			local curP = (ns.GetSnipeLiveMarketPrice and ns:GetSnipeLiveMarketPrice(iid)) or ns:GetAuctionPrice(iid)
+			local diffRatio = (curP and curP > 0 and t.maxPrice and t.maxPrice > 0)
+				and ((curP - t.maxPrice) / t.maxPrice) or 999
+			sortMeta[iid] = {
+				tier = tier,
+				discount = hit and (hit.discountPct or 0) or 0,
+				diffRatio = diffRatio,
+			}
+		end
+		table.sort(targets, function(a, b)
+			local ma = sortMeta[a.itemID]
+			local mb = sortMeta[b.itemID]
+			if ma.tier ~= mb.tier then
+				return ma.tier < mb.tier
+			end
+			if ma.tier == 1 and ma.discount ~= mb.discount then
+				return ma.discount > mb.discount
+			end
+			if ma.tier == 2 and ma.diffRatio ~= mb.diffRatio then
+				return ma.diffRatio < mb.diffRatio
 			end
 			return (a.itemID or 0) < (b.itemID or 0)
 		end)
