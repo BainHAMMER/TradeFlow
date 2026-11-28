@@ -1075,22 +1075,41 @@ function ProfitMod:RenderRows()
 				row.sub:SetPoint("RIGHT", row.profitText, "LEFT", -8, 0)
 			elseif isSniper then
 				local itemEnabled = (not ns.IsSnipeTargetEnabled) or ns:IsSnipeTargetEnabled(e)
+				local queueCapOn = ns.IsSnipeQueueCapEnabled and ns:IsSnipeQueueCapEnabled()
+				local qRem, qToBuy, qPending = nil, 0, 0
+				if queueCapOn and ns.GetSnipeQueueRemaining then
+					qRem, qToBuy, qPending = ns:GetSnipeQueueRemaining(e.itemID)
+				end
 				row.enableCb:Show()
 				row.enableCb:SetChecked(itemEnabled)
 				row.icon:ClearAllPoints()
 				row.icon:SetPoint("LEFT", 24, 0)
-				local alpha = itemEnabled and 1 or 0.45
+				local alpha = (not itemEnabled) and 0.45 or ((queueCapOn and (qRem or 0) <= 0) and 0.55 or 1)
 				row.icon:SetAlpha(alpha)
 				row.title:SetAlpha(alpha)
 				row.sub:SetAlpha(alpha)
 				local name, icon, _, _, _, hex = ns:GetItemDisplay(e.itemID)
 				row.icon:SetTexture(icon)
-				local hit = itemEnabled and ns.snipeHits and ns.snipeHits[e.itemID]
+				local hit = itemEnabled and ((not queueCapOn) or (qRem or 0) > 0) and ns.snipeHits and ns.snipeHits[e.itemID]
 				local qtyStr = hit and (ns.FormatSnipeHitQty and ns.FormatSnipeHitQty(hit) or L["SNIPE_LOT_ANY"]) or nil
 				local statusTag = hit
 					and string.format(" |cff40ff40[%s @ %s (-%d%%)]|r", qtyStr, ns.FormatMoney(hit.bestPrice), hit.discountPct or 0)
 					or (not itemEnabled and (" " .. L["SNIPE_PAUSED_TAG"]) or "")
-				row.title:SetText(string.format("%s%s|r%s", hex or "|cffffffff", name, statusTag))
+				local queueTag = ""
+				if queueCapOn then
+					if (qRem or 0) > 0 then
+						if qPending > 0 then
+							queueTag = string.format(" |cff66ccff" .. L["SNIPE_QUEUE_REM_MAIL_FMT"] .. "|r", qRem, qPending)
+						else
+							queueTag = string.format(" |cff66ccff" .. L["SNIPE_QUEUE_REM_FMT"] .. "|r", qRem)
+						end
+					elseif qPending > 0 then
+						queueTag = string.format(" |cff40ff40" .. L["SNIPE_QUEUE_DONE_MAIL_FMT"] .. "|r", qPending)
+					else
+						queueTag = " |cff888888" .. L["SNIPE_QUEUE_NONE_TAG"] .. "|r"
+					end
+				end
+				row.title:SetText(string.format("%s%s|r%s%s", hex or "|cffffffff", name, statusTag, queueTag))
 				local curP = (ns.GetSnipeLiveMarketPrice and ns:GetSnipeLiveMarketPrice(e.itemID)) or ns:GetAuctionPrice(e.itemID)
 				local curStr = curP and ns.FormatMoney(curP) or "|cff888888-|r"
 				if curP and curP > 0 and e.maxPrice and e.maxPrice > 0 then

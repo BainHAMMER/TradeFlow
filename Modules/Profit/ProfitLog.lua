@@ -419,6 +419,9 @@ function ns:RecordTradeFlowPurchase(kind, itemID, qty, totalCost)
 
 	AddPurchaseLot(itemID, qty, totalCost, now)
 	AppendCashflowEntry(kind or "ah_buy", itemID, nil, nil, qty, -totalCost, charKey, dayKey, now)
+	if (kind == "snipe_buy" or kind == "ah_buy") and self.OnSnipeQueueAhPurchase then
+		self:OnSnipeQueueAhPurchase(itemID, qty)
+	end
 	RefreshProfitLogUI()
 end
 

@@ -1831,6 +1831,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
 			snipeAutoScanInterval = 5,
 			snipeAutoReprice = true,
 			snipeDiscountPct = 20,
+			snipeLimitByQueue = false,
 			uiScale = 1.0,
 			leftCollapsed = false,
 			windowMinimized = false,
@@ -1862,6 +1863,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
 		ns.charDB = ns.realmDB.chars[cKey]
 		ns.charDB.favorites = ns.charDB.favorites or {}
 		ns.charDB.cooldowns = ns.charDB.cooldowns or {}
+		ns.charDB.snipeQueuePending = ns.charDB.snipeQueuePending or {}
 		if ns.charDB.professions then
 			for sl, p in pairs(ns.charDB.professions) do
 				ns.playerProfessions[sl] = p
