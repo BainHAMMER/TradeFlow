@@ -455,6 +455,143 @@ local function ReconcileSnipeQueuePendingWithInbox()
 	return changed
 end
 
+local function FindBestLearnedProducerRecipe(itemID, visited)
+	if not (itemID and itemID > 0 and ns.ItemProducedBy and ns.GetRecipeRecord and ns.IsRecipeLearned) then
+		return nil, nil
+	end
+	local list = ns.ItemProducedBy[itemID]
+	if not list or #list == 0 then
+		return nil, nil
+	end
+	local bestID, bestRec, bestCost = nil, nil, math.huge
+	for _, rID in ipairs(list) do
+		if (not visited or not visited[rID]) and ns:IsRecipeLearned(rID) then
+			local rec = ns:GetRecipeRecord(rID)
+			if rec and rec.reagents and #rec.reagents > 0 and (rec.numMade or 1) > 0 then
+				local cost = 0
+				local priced = true
+				for _, rg in ipairs(rec.reagents) do
+					local up = (ns.IsVendorItem and ns:IsVendorItem(rg.itemID))
+						and (ns.GetVendorPrice and ns:GetVendorPrice(rg.itemID))
+						or (ns.GetSnipeLiveMarketPrice and ns:GetSnipeLiveMarketPrice(rg.itemID))
+						or (ns.GetAuctionPrice and ns:GetAuctionPrice(rg.itemID))
+					if up and up > 0 then
+						cost = cost + up * (rg.quantity or 1)
+					else
+						priced = false
+					end
+				end
+				local unitCost = priced and (cost / math.max(1, rec.numMade or 1)) or (math.huge - 1)
+				if not bestID or unitCost < bestCost then
+					bestID = rID
+					bestRec = rec
+					bestCost = unitCost
+				end
+			end
+		end
+	end
+	return bestID, bestRec
+end
+
+local function ExpandLearnedRawReagents(itemID, parentMaxPrice, ratio, outFn, visited, depth)
+	depth = depth or 0
+	if depth >= 3 or not (itemID and itemID > 0) then
+		return
+	end
+	visited = visited or {}
+	local prodID, rec = FindBestLearnedProducerRecipe(itemID, visited)
+	if not (prodID and rec) then
+		return
+	end
+	visited[prodID] = true
+	local numMade = math.max(1, rec.numMade or 1)
+	local vendorCost = 0
+	local ahReagents = {}
+	local totalOtherAhCost = 0
+	for _, rg in ipairs(rec.reagents) do
+		if rg.itemID and rg.itemID > 0 and (rg.quantity or 0) > 0 then
+			if ns.IsVendorItem and ns:IsVendorItem(rg.itemID) then
+				local vp = ns.GetVendorPrice and ns:GetVendorPrice(rg.itemID) or 0
+				vendorCost = vendorCost + vp * rg.quantity
+			else
+				local curP = (ns.GetSnipeLiveMarketPrice and ns:GetSnipeLiveMarketPrice(rg.itemID))
+					or (ns.GetAuctionPrice and ns:GetAuctionPrice(rg.itemID))
+				ahReagents[#ahReagents + 1] = {
+					itemID = rg.itemID,
+					qty = rg.quantity,
+					curP = curP,
+				}
+				if curP and curP > 0 then
+					totalOtherAhCost = totalOtherAhCost + curP * rg.quantity
+				end
+			end
+		end
+	end
+	local ahBudget = (parentMaxPrice and parentMaxPrice > 0) and (parentMaxPrice * numMade - vendorCost) or nil
+	for _, rg in ipairs(ahReagents) do
+		if rg.curP and rg.curP > 0 then
+			local targetP = math.max(1, math.floor(rg.curP * ratio + 0.5))
+			if ahBudget and ahBudget > 0 then
+				local otherCost = (#ahReagents > 1) and math.max(0, totalOtherAhCost - rg.curP * rg.qty) or 0
+				local availForThis = ahBudget - otherCost
+				if availForThis > 0 then
+					local capP = math.max(1, math.floor(availForThis / math.max(1, rg.qty)))
+					if capP < targetP then
+						targetP = capP
+					end
+				end
+			end
+			outFn(rg.itemID, rg.curP, targetP, prodID)
+			ExpandLearnedRawReagents(rg.itemID, targetP, ratio, outFn, visited, depth + 1)
+		end
+	end
+	visited[prodID] = nil
+end
+
+local function ComputeIndirectRawNeed(shopping, pending, targetItemID)
+	local totalNeed = 0
+	local function Walk(parentID, neededOut, visited, depth)
+		if depth >= 3 or neededOut <= 0 then
+			return
+		end
+		local prodID, rec = FindBestLearnedProducerRecipe(parentID, visited)
+		if not (prodID and rec) then
+			return
+		end
+		visited[prodID] = true
+		local crafts = math.ceil(neededOut / math.max(1, rec.numMade or 1))
+		for _, rg in ipairs(rec.reagents) do
+			if rg.itemID and rg.itemID > 0 and (rg.quantity or 0) > 0 then
+				local rgNeed = crafts * rg.quantity
+				if rg.itemID == targetItemID then
+					totalNeed = totalNeed + rgNeed
+				elseif not (ns.IsVendorItem and ns:IsVendorItem(rg.itemID)) then
+					local pEntry = pending[rg.itemID]
+					local rgPending = (type(pEntry) == "table" and tonumber(pEntry.qty)) or 0
+					local rgOwned = GetOwnedBagAndBankCount(rg.itemID)
+					local rgShort = math.max(0, rgNeed - rgOwned - math.max(0, rgPending))
+					if rgShort > 0 then
+						Walk(rg.itemID, rgShort, visited, depth + 1)
+					end
+				end
+			end
+		end
+		visited[prodID] = nil
+	end
+	for _, sItem in ipairs(shopping or {}) do
+		local sToBuy = math.max(0, tonumber(sItem.toBuy) or 0)
+		if sItem.itemID and sItem.itemID ~= targetItemID and sToBuy > 0 then
+			local pEntry = pending[sItem.itemID]
+			local sPending = (type(pEntry) == "table" and tonumber(pEntry.qty)) or 0
+			local sRem = math.max(0, sToBuy - math.max(0, sPending))
+			if sRem > 0 then
+				Walk(sItem.itemID, sRem, {}, 0)
+			end
+		end
+	end
+	return totalNeed
+end
+
 function ns:GetSnipeQueueRemaining(itemID)
 	if not self:IsSnipeQueueCapEnabled() then
 		return nil, 0, 0
@@ -462,17 +599,21 @@ function ns:GetSnipeQueueRemaining(itemID)
 	if not itemID or itemID <= 0 then
 		return 0, 0, 0
 	end
-	local toBuy = 0
-	if self.GetShoppingList then
-		local list = self:GetShoppingList()
-		for _, item in ipairs(list or {}) do
-			if item.itemID == itemID then
-				toBuy = math.max(0, tonumber(item.toBuy) or 0)
-				break
-			end
+	local shopping = self.GetShoppingList and self:GetShoppingList() or {}
+	local directToBuy = 0
+	for _, item in ipairs(shopping) do
+		if item.itemID == itemID then
+			directToBuy = math.max(0, tonumber(item.toBuy) or 0)
+			break
 		end
 	end
 	local pending = EnsureQueuePendingDB()
+	local indirectNeed = ComputeIndirectRawNeed(shopping, pending, itemID)
+	local indirectToBuy = indirectNeed
+	if directToBuy == 0 and indirectNeed > 0 then
+		indirectToBuy = math.max(0, indirectNeed - GetOwnedBagAndBankCount(itemID))
+	end
+	local toBuy = directToBuy + indirectToBuy
 	local pendingQty = (type(pending[itemID]) == "table" and tonumber(pending[itemID].qty)) or 0
 	pendingQty = math.max(0, pendingQty)
 	return math.max(0, toBuy - pendingQty), toBuy, pendingQty
@@ -865,22 +1006,30 @@ function ns:GetRecipeSnipePreview(recipeID, discountRatio, craftPlan)
 	local seenItems = {}
 	local visitedRecipes = {}
 
-	local function AddAhReagent(itemID, curPrice)
+	local function AddAhReagent(itemID, curPrice, customMaxP)
 		if not (itemID and curPrice and curPrice > 0) or seenItems[itemID] then
-			return
+			return nil
 		end
 		seenItems[itemID] = true
-		local maxP = math.max(1, math.floor(curPrice * ratio + 0.5))
+		local maxP = (customMaxP and customMaxP > 0) and customMaxP or math.max(1, math.floor(curPrice * ratio + 0.5))
 		local watched = targets[itemID] ~= nil
 		if not watched then
 			newCount = newCount + 1
 		end
+		local effMax = targets[itemID] and targets[itemID].maxPrice or maxP
 		items[#items + 1] = {
 			itemID = itemID,
 			curPrice = curPrice,
-			maxPrice = targets[itemID] and targets[itemID].maxPrice or maxP,
+			maxPrice = effMax,
 			watched = watched,
 		}
+		return effMax
+	end
+
+	local function AddRawReagents(parentItemID, parentMaxP)
+		ExpandLearnedRawReagents(parentItemID, parentMaxP, ratio, function(rawID, rawCurP, rawMaxP)
+			AddAhReagent(rawID, rawCurP, rawMaxP)
+		end, visitedRecipes, 0)
 	end
 
 	local function Collect(rID)
@@ -896,17 +1045,18 @@ function ns:GetRecipeSnipePreview(recipeID, discountRatio, craftPlan)
 		for _, b in ipairs(breakdown) do
 			if b.itemID then
 				if b.source == "ah" and b.unitPrice and b.unitPrice > 0 then
-					AddAhReagent(b.itemID, b.unitPrice)
+					local effMax = AddAhReagent(b.itemID, b.unitPrice)
+					AddRawReagents(b.itemID, effMax)
 				elseif b.source == "craft" and b.subRecipeID then
-					if craftPlan and craftPlan[b.itemID] == false then
-						local ahP = self.GetAuctionPrice and self:GetAuctionPrice(b.itemID)
-						if ahP and ahP > 0 then
-							AddAhReagent(b.itemID, ahP)
-						else
-							Collect(b.subRecipeID)
-						end
-					else
+					local ahP = (self.GetSnipeLiveMarketPrice and self:GetSnipeLiveMarketPrice(b.itemID))
+						or (self.GetAuctionPrice and self:GetAuctionPrice(b.itemID))
+					if ahP and ahP > 0 then
+						AddAhReagent(b.itemID, ahP)
+					end
+					if not (craftPlan and craftPlan[b.itemID] == false and ahP and ahP > 0) then
 						Collect(b.subRecipeID)
+					else
+						AddRawReagents(b.itemID, math.max(1, math.floor(ahP * ratio + 0.5)))
 					end
 				end
 			end
@@ -944,11 +1094,19 @@ function ns:ImportShoppingToSnipe(discountRatio)
 	local added = 0
 	for _, item in ipairs(shopping) do
 		local buyQty = (item.toBuy ~= nil) and item.toBuy or item.missing
-		if item.itemID and item.source == "ah" and (buyQty or 0) > 0 and item.unitPrice and item.unitPrice > 0 and not targets[item.itemID] then
-			local maxP = math.max(1, math.floor(item.unitPrice * ratio + 0.5))
-			if self:AddSnipeTarget(item.itemID, maxP, nil, true) then
-				added = added + 1
+		if item.itemID and item.source == "ah" and (buyQty or 0) > 0 and item.unitPrice and item.unitPrice > 0 then
+			local parentMax = targets[item.itemID] and targets[item.itemID].maxPrice
+				or math.max(1, math.floor(item.unitPrice * ratio + 0.5))
+			if not targets[item.itemID] then
+				if self:AddSnipeTarget(item.itemID, parentMax, nil, true) then
+					added = added + 1
+				end
 			end
+			ExpandLearnedRawReagents(item.itemID, parentMax, ratio, function(rawID, _, rawMaxP, prodID)
+				if not targets[rawID] and self:AddSnipeTarget(rawID, rawMaxP, prodID, true) then
+					added = added + 1
+				end
+			end, {}, 0)
 		end
 	end
 	if added > 0 then
