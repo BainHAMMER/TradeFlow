@@ -1,7 +1,7 @@
 local ADDON_NAME, ns = ...
 local L = ns.L
 
-ns.VERSION = "1.0.17"
+ns.VERSION = "1.0.19"
 ns.ICON = "Interface\\AddOns\\TradeFlow\\Media\\Icon"
 
 -- Сопоставление skillLine <-> базовое заклинание профессии для открытия окна
@@ -1267,25 +1267,6 @@ function ns:IsClientRecipeReady(recipeID)
 	return activeSL ~= nil
 end
 
-function ns:FindFirstLearnedRecipe(skillLine)
-	local list = self.RecipesBySkill and self.RecipesBySkill[skillLine]
-	if list then
-		for _, rID in ipairs(list) do
-			if self:IsRecipeLearned(rID) then
-				return rID
-			end
-		end
-		return list[1]
-	end
-	return nil
-end
-
-function ns:OpenClientTradeSkill(skillLine, recipeID)
-	-- В WoW 1.60.1 вызов OpenTradeSkill / CastSpellByName из обычного скрипта блокируется Blizzard (ADDON_ACTION_BLOCKED).
-	-- Переключение профессии в клиенте выполняется только через SecureActionButtonTemplate.
-	return self:GetActiveClientSkillLine() == skillLine
-end
-
 function ns:GetProfessionSpellAttr(skillLine)
 	if not skillLine then
 		return nil
@@ -1850,10 +1831,15 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
 			snipeAutoScanInterval = 5,
 			snipeAutoReprice = true,
 			snipeDiscountPct = 20,
+			snipeLimitByQueue = false,
 			uiScale = 1.0,
 			leftCollapsed = false,
 			windowMinimized = false,
 		}
+		if not ns.db.options._migratedSnipeAutoScanOff then
+			ns.db.options.snipeAutoScan = false
+			ns.db.options._migratedSnipeAutoScanOff = true
+		end
 		ns.db.vendorPrices = ns.db.vendorPrices or {}
 		ns.db.trainerFees = ns.db.trainerFees or {}
 		ns.db.realms = ns.db.realms or {}
@@ -1877,6 +1863,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
 		ns.charDB = ns.realmDB.chars[cKey]
 		ns.charDB.favorites = ns.charDB.favorites or {}
 		ns.charDB.cooldowns = ns.charDB.cooldowns or {}
+		ns.charDB.snipeQueuePending = ns.charDB.snipeQueuePending or {}
 		if ns.charDB.professions then
 			for sl, p in pairs(ns.charDB.professions) do
 				ns.playerProfessions[sl] = p

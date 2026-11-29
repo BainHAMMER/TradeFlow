@@ -7,6 +7,9 @@ local L = ns.L
 ns.activeCastRecipeID = nil
 ns.queueRev = 1
 
+local suppressedSubcrafts = {}
+local reconcilingSubcrafts = false
+
 local remPoolCache = {
 	invRev = -1,
 	queueRev = -1,
@@ -497,6 +500,7 @@ function ns:QueueAddRecipe(recipeID, count, autoSubcrafts, silent, craftPlan)
 	for _, step in ipairs(staged) do
 		InsertOrMergeStep(queue, step)
 	end
+	wipe(suppressedSubcrafts)
 
 	if not silent then
 		self:OnQueueUpdated()
@@ -535,7 +539,10 @@ end
 function ns:QueueRemoveIndex(index)
 	local queue = self:GetQueue()
 	if queue[index] then
-		table.remove(queue, index)
+		local removed = table.remove(queue, index)
+		if removed and removed.isSubcraft and removed.recipeID then
+			suppressedSubcrafts[removed.recipeID] = true
+		end
 		PromoteOrphanSubcrafts(queue)
 		self:OnQueueUpdated()
 	end
@@ -555,6 +562,7 @@ function ns:QueueClear()
 	if self.charDB then
 		self.charDB.queue = {}
 	end
+	wipe(suppressedSubcrafts)
 	self.activeCastRecipeID = nil
 	self:OnQueueUpdated()
 end
@@ -649,11 +657,12 @@ function ns:GetShoppingList()
 		if missing > 0 then
 			local inBags = self:GetBagCount(itemID)
 			local inBank = self:GetBankCount(itemID)
+			local inMail = self.GetPendingMailCount and self:GetPendingMailCount(itemID) or 0
 			local altTotal, alts = self:GetAltCounts(itemID)
 			local isVendor = self:IsVendorItem(itemID)
 			local unitPrice = isVendor and self:GetVendorPrice(itemID) or self:GetAuctionPrice(itemID)
 			local source = isVendor and "vendor" or (unitPrice and "ah" or "unknown")
-			local toBuy = math.max(0, missing - inBank)
+			local toBuy = math.max(0, missing - inBank - inMail)
 			local cost = (unitPrice and toBuy > 0) and (unitPrice * toBuy) or nil
 			if cost then
 				totalCost = totalCost + cost
@@ -666,6 +675,7 @@ function ns:GetShoppingList()
 				toBuy = toBuy,
 				inBags = inBags,
 				inBank = inBank,
+				inMail = inMail,
 				altTotal = altTotal,
 				alts = alts,
 				source = source,
@@ -732,7 +742,321 @@ function ns:OnQueueUpdated(fromCraft)
 	end
 end
 
+function ns:FindBestLearnedProducer(itemID, visited, skipSet)
+	if not (itemID and itemID > 0 and self.ItemProducedBy and self.GetRecipeRecord and self.IsRecipeLearned) then
+		return nil, nil
+	end
+	local list = self.ItemProducedBy[itemID]
+	if not list or #list == 0 then
+		return nil, nil
+	end
+	local bestID, bestRec, bestCost = nil, nil, math.huge
+	for _, rID in ipairs(list) do
+		if (not visited or not visited[rID])
+			and (not skipSet or not skipSet[rID])
+			and self:IsRecipeLearned(rID)
+		then
+			local rec = self:GetRecipeRecord(rID)
+			if rec and rec.reagents and #rec.reagents > 0 and (rec.numMade or 1) > 0 then
+				local cost = 0
+				local priced = true
+				for _, rg in ipairs(rec.reagents) do
+					local up = (self.IsVendorItem and self:IsVendorItem(rg.itemID))
+						and (self.GetVendorPrice and self:GetVendorPrice(rg.itemID))
+						or (self.GetSnipeLiveMarketPrice and self:GetSnipeLiveMarketPrice(rg.itemID))
+						or (self.GetAuctionPrice and self:GetAuctionPrice(rg.itemID))
+					if up and up > 0 then
+						cost = cost + up * (rg.quantity or 1)
+					else
+						priced = false
+					end
+				end
+				local unitCost = priced and (cost / math.max(1, rec.numMade or 1)) or (math.huge - 1)
+				if not bestID or unitCost < bestCost then
+					bestID = rID
+					bestRec = rec
+					bestCost = unitCost
+				end
+			end
+		end
+	end
+	return bestID, bestRec
+end
+
+-- Динамическая пересборка подкрафтов в очереди, когда в сумках появилось сырьё
+-- (например, наловленная снайпером руда для слитков) или когда готовые слитки уже докуплены.
+function ns:ReconcileQueueSubcrafts()
+	if reconcilingSubcrafts then
+		return false
+	end
+	if not (self.db and self.db.options and self.db.options.autoSubcrafts ~= false) then
+		return false
+	end
+	if UnitCastingInfo then
+		local castName = UnitCastingInfo("player")
+		if (issecretvalue and issecretvalue(castName)) or castName then
+			return false
+		end
+	end
+	local queue = self:GetQueue()
+	if #queue == 0 then
+		return false
+	end
+
+	reconcilingSubcrafts = true
+	local changed = false
+
+	-- 1. Поджимаем или убираем авто-добавленные подкрафты (autoDynamic), если готовые материалы уже докуплены
+	do
+		local totalDemand = {}
+		local nonDynSupply = {}
+		for _, step in ipairs(queue) do
+			local rec = self:GetRecipeRecord(step.recipeID)
+			if rec then
+				if rec.reagents then
+					for _, rg in ipairs(rec.reagents) do
+						totalDemand[rg.itemID] = (totalDemand[rg.itemID] or 0) + (rg.quantity * (step.count or 1))
+					end
+				end
+				if not step.autoDynamic and rec.outputItemID and rec.outputItemID > 0 then
+					nonDynSupply[rec.outputItemID] = (nonDynSupply[rec.outputItemID] or 0) + ((step.count or 1) * (rec.numMade or 1))
+				end
+			end
+		end
+		local dynSupply = {}
+		for i = #queue, 1, -1 do
+			local step = queue[i]
+			if step.isSubcraft and step.autoDynamic then
+				local rec = self:GetRecipeRecord(step.recipeID)
+				local outID = rec and rec.outputItemID
+				if outID and outID > 0 then
+					local numMade = math.max(1, rec.numMade or 1)
+					local need = totalDemand[outID] or 0
+					local owned = (self:GetBagCount(outID) or 0) + (self:GetBankCount(outID) or 0)
+					local otherSupply = (nonDynSupply[outID] or 0) + (dynSupply[outID] or 0)
+					local maxNeededOut = math.max(0, need - owned - otherSupply)
+					local maxCrafts = math.ceil(maxNeededOut / numMade)
+					if maxCrafts <= 0 then
+						table.remove(queue, i)
+						changed = true
+					elseif maxCrafts < (step.count or 1) then
+						step.count = maxCrafts
+						dynSupply[outID] = (dynSupply[outID] or 0) + (maxCrafts * numMade)
+						changed = true
+					else
+						dynSupply[outID] = (dynSupply[outID] or 0) + ((step.count or 1) * numMade)
+					end
+				end
+			end
+		end
+	end
+
+	-- 2. Вставляем/увеличиваем изученные подкрафты, если в сумках уже хватает сырья (поддержка цепочек до 3 уровней)
+	local function PlanFromBags(itemID, neededOut, bagPool, visiting, depth)
+		if depth >= 3 or neededOut <= 0 then
+			return 0, nil
+		end
+		local prodID, rec = self:FindBestLearnedProducer(itemID, visiting, suppressedSubcrafts)
+		if not (prodID and rec) then
+			return 0, nil
+		end
+		visiting[prodID] = true
+		local numMade = math.max(1, rec.numMade or 1)
+		local targetCrafts = math.ceil(neededOut / numMade)
+
+		-- Быстрый O(1) проход для крафтов, на которые сырьё уже целиком лежит в сумках
+		local directCrafts = targetCrafts
+		for _, rg in ipairs(rec.reagents) do
+			local req = math.max(1, rg.quantity or 1)
+			local have = bagPool[rg.itemID] or 0
+			directCrafts = math.min(directCrafts, math.floor(have / req))
+			if directCrafts <= 0 then
+				break
+			end
+		end
+		local actualCrafts = 0
+		local subSteps = {}
+		if directCrafts > 0 then
+			for _, rg in ipairs(rec.reagents) do
+				local id = rg.itemID
+				bagPool[id] = math.max(0, (bagPool[id] or 0) - directCrafts * (rg.quantity or 1))
+			end
+			actualCrafts = directCrafts
+		end
+
+		-- Для остатка (если нужны рекурсивные подкрафты промежуточного сырья, напр. Железо -> Сталь)
+		local remCrafts = targetCrafts - actualCrafts
+		if remCrafts > 0 and depth < 2 then
+			local simPool = {}
+			for k, v in pairs(bagPool) do
+				simPool[k] = v
+			end
+			local recCrafts = 0
+			for _ = 1, remCrafts do
+				local stepSnap = {}
+				for k, v in pairs(simPool) do
+					stepSnap[k] = v
+				end
+				local stepSubs = {}
+				local okOne = true
+				for _, rg in ipairs(rec.reagents) do
+					local id = rg.itemID
+					local req = rg.quantity
+					local have = stepSnap[id] or 0
+					if have >= req then
+						stepSnap[id] = have - req
+					else
+						local short = req - have
+						stepSnap[id] = 0
+						if self:IsVendorItem(id) then
+							okOne = false
+							break
+						end
+						local made, childSubs = PlanFromBags(id, short, stepSnap, visiting, depth + 1)
+						if made < short then
+							okOne = false
+							break
+						end
+						stepSnap[id] = (stepSnap[id] or 0) + (made - short)
+						if childSubs then
+							for _, cs in ipairs(childSubs) do
+								stepSubs[#stepSubs + 1] = cs
+							end
+						end
+					end
+				end
+				if not okOne then
+					break
+				end
+				simPool = stepSnap
+				for _, cs in ipairs(stepSubs) do
+					subSteps[#subSteps + 1] = cs
+				end
+				recCrafts = recCrafts + 1
+			end
+			if recCrafts > 0 then
+				for k in pairs(bagPool) do
+					bagPool[k] = nil
+				end
+				for k, v in pairs(simPool) do
+					bagPool[k] = v
+				end
+				actualCrafts = actualCrafts + recCrafts
+			end
+		end
+		visiting[prodID] = nil
+		if actualCrafts <= 0 then
+			return 0, nil
+		end
+		subSteps[#subSteps + 1] = {
+			recipeID = prodID,
+			skillLine = rec.skillLine,
+			count = actualCrafts,
+			isSubcraft = true,
+			autoDynamic = true,
+		}
+		return actualCrafts * numMade, subSteps
+	end
+
+	-- Симулируем очередь в порядке выполнения: резервируем уже занятое сырьё и ищем дефициты
+	local rawBagPool = {}
+	local simHave = {}
+	local function GetRawBag(id)
+		if rawBagPool[id] == nil then
+			rawBagPool[id] = self:GetBagCount(id) or 0
+		end
+		return rawBagPool[id]
+	end
+	local function GetSimHave(id)
+		if simHave[id] == nil then
+			simHave[id] = (self:GetBagCount(id) or 0) + (self:GetBankCount(id) or 0)
+		end
+		return simHave[id]
+	end
+
+	-- Предзаполняем rawBagPool для всех реагентов в сумках, чтобы PlanFromBags видел актуальные остатки
+	if self.charDB and self.charDB.bags then
+		for id, cnt in pairs(self.charDB.bags) do
+			if type(cnt) == "number" and cnt > 0 then
+				rawBagPool[id] = cnt
+			end
+		end
+	end
+
+	local idx = 1
+	while idx <= #queue do
+		local step = queue[idx]
+		local rec = self:GetRecipeRecord(step.recipeID)
+		local insertedBefore = 0
+		if rec and rec.reagents then
+			for _, rg in ipairs(rec.reagents) do
+				local id = rg.itemID
+				local need = rg.quantity * (step.count or 1)
+				local avail = math.max(0, GetSimHave(id))
+				local take = math.min(avail, need)
+				simHave[id] = avail - take
+				-- Списываем занятое этим шагом сырьё из rawBagPool (чтобы не посчитать его дважды)
+				local bagHave = GetRawBag(id)
+				rawBagPool[id] = math.max(0, bagHave - math.min(bagHave, need))
+
+				local deficit = need - take
+				if deficit > 0 and not self:IsVendorItem(id) then
+					local visiting = { [step.recipeID] = true }
+					local made, newSteps = PlanFromBags(id, deficit, rawBagPool, visiting, 0)
+					if made > 0 and newSteps then
+						-- Схлопываем одинаковые шаги из newSteps с сохранением топологического порядка
+						local merged, mergedByID = {}, {}
+						for _, nsStep in ipairs(newSteps) do
+							local prev = mergedByID[nsStep.recipeID]
+							if prev then
+								prev.count = prev.count + nsStep.count
+							else
+								merged[#merged + 1] = nsStep
+								mergedByID[nsStep.recipeID] = nsStep
+							end
+						end
+						local minMergeIdx = 1
+						for _, addStep in ipairs(merged) do
+							local existingBefore = nil
+							local existingIdx = nil
+							for j = minMergeIdx, idx + insertedBefore - 1 do
+								if queue[j].recipeID == addStep.recipeID and queue[j].isSubcraft then
+									existingBefore = queue[j]
+									existingIdx = j
+									break
+								end
+							end
+							if existingBefore then
+								existingBefore.count = (existingBefore.count or 1) + addStep.count
+								minMergeIdx = existingIdx + 1
+							else
+								local insPos = idx + insertedBefore
+								table.insert(queue, insPos, addStep)
+								insertedBefore = insertedBefore + 1
+								minMergeIdx = insPos + 1
+							end
+						end
+						simHave[id] = (simHave[id] or 0) + math.max(0, made - deficit)
+						changed = true
+					end
+				end
+			end
+			if rec.outputItemID and rec.outputItemID > 0 then
+				local outQty = (step.count or 1) * (rec.numMade or 1)
+				simHave[rec.outputItemID] = GetSimHave(rec.outputItemID) + outQty
+			end
+		end
+		idx = idx + insertedBefore + 1
+	end
+
+	reconcilingSubcrafts = false
+	return changed
+end
+
 function ns:OnInventoryUpdated()
+	if self.ReconcileQueueSubcrafts and self:ReconcileQueueSubcrafts() then
+		self.queueRev = (self.queueRev or 1) + 1
+	end
 	if self.ScheduleAuctionatorSync then
 		self:ScheduleAuctionatorSync(true)
 	elseif self.SyncAuctionatorShoppingList then

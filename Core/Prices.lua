@@ -703,6 +703,276 @@ local function BuildAuctionTiers(qtyByPrice)
 	return tiers, tiers[1][1], tiers[1][2], total
 end
 
+local MAX_TIME_SLOT_ITEMS = 400
+local TIME_SLOT_SAMPLE_COOLDOWN = 1800 -- не чаще раза в 30 мин на предмет/слот
+local lastTimeSlotSampleAt = {}
+local AUCTIONATOR_DAY_0_FALLBACK = 1577836800 -- 2020-01-01 00:00:00 UTC
+
+local function GetCurrentTimeSlot()
+	local h = tonumber(date and date("%H")) or 12
+	if h < 6 then
+		return 1 -- Ночь (00-06)
+	elseif h < 12 then
+		return 2 -- Утро (06-12)
+	elseif h < 18 then
+		return 3 -- День (12-18)
+	end
+	return 4 -- Вечер (18-24)
+end
+
+local function RecordPriceTimeSlot(itemID, minPrice, now)
+	if not (ns.realmDB and itemID and itemID > 0 and minPrice and minPrice > 0) then
+		return
+	end
+	local isCraftedOut = ns.ItemProducedBy and ns.ItemProducedBy[itemID]
+	local snipes = ns.GetSnipeTargets and ns:GetSnipeTargets()
+	if not isCraftedOut and not (snipes and snipes[itemID]) then
+		return
+	end
+	local slotIdx = GetCurrentTimeSlot()
+	local dedupKey = itemID .. ":" .. slotIdx
+	local tNow = (now and now > 0) and now or (time and time() or 0)
+	if tNow > 0 and (tNow - (lastTimeSlotSampleAt[dedupKey] or 0)) < TIME_SLOT_SAMPLE_COOLDOWN then
+		return
+	end
+	lastTimeSlotSampleAt[dedupKey] = tNow
+
+	ns.realmDB.priceTimeSlots = ns.realmDB.priceTimeSlots or {}
+	local db = ns.realmDB.priceTimeSlots
+	local entry = db[itemID]
+	if not entry then
+		-- Ограничиваем размер таблицы, чтобы не раздувать SavedVariables
+		local cnt = 0
+		local oldestID, oldestTs = nil, math.huge
+		for id, rec in pairs(db) do
+			cnt = cnt + 1
+			local ts = (type(rec) == "table" and tonumber(rec.ts)) or 0
+			if ts < oldestTs then
+				oldestTs = ts
+				oldestID = id
+			end
+		end
+		if cnt >= MAX_TIME_SLOT_ITEMS and oldestID then
+			db[oldestID] = nil
+		end
+		entry = { ts = tNow }
+		db[itemID] = entry
+	end
+	entry.ts = tNow
+	local bucket = entry[slotIdx]
+	if type(bucket) ~= "table" then
+		entry[slotIdx] = { avg = minPrice, n = 1 }
+	else
+		local n = math.min(50, (tonumber(bucket.n) or 0) + 1)
+		local prevAvg = tonumber(bucket.avg) or minPrice
+		bucket.n = n
+		bucket.avg = math.max(1, math.floor(prevAvg * 0.75 + minPrice * 0.25 + 0.5))
+	end
+end
+
+local function GetAuctionatorRawRecord(itemID)
+	if not (itemID and itemID > 0) then
+		return nil
+	end
+	local key = tostring(itemID)
+	local atrDb = Auctionator and Auctionator.Database
+	if atrDb and type(atrDb.db) == "table" then
+		if type(atrDb.db[key]) == "table" then
+			return atrDb.db[key]
+		end
+		if type(atrDb.db[itemID]) == "table" then
+			return atrDb.db[itemID]
+		end
+	end
+	if type(_G.AUCTIONATOR_PRICE_DATABASE) == "table" then
+		local realmName = (atrDb and atrDb.realm)
+			or (GetNormalizedRealmName and GetNormalizedRealmName())
+			or (GetRealmName and GetRealmName())
+		local rDb = realmName and _G.AUCTIONATOR_PRICE_DATABASE[realmName]
+		if type(rDb) == "table" then
+			return rDb[key] or rDb[itemID]
+		end
+	end
+	return nil
+end
+
+function ns:GetItemPriceHistory(itemID, maxDays)
+	maxDays = maxDays or 21
+	local points = {}
+	if not (itemID and itemID > 0) then
+		return points
+	end
+	local day0 = (Auctionator and Auctionator.Constants and tonumber(Auctionator.Constants.SCAN_DAY_0))
+		or AUCTIONATOR_DAY_0_FALLBACK
+	local rec = GetAuctionatorRawRecord(itemID)
+	local byDay = {}
+	if type(rec) == "table" and type(rec.h) == "table" then
+		for rawDay, rawHigh in pairs(rec.h) do
+			local dNum = tonumber(rawDay)
+			local highP = tonumber(rawHigh)
+			if dNum and highP and highP > 0 then
+				local lowP = (type(rec.l) == "table" and tonumber(rec.l[rawDay] or rec.l[dNum])) or nil
+				local minP = (lowP and lowP > 0 and lowP < highP) and lowP or highP
+				local maxP = (lowP and lowP > highP) and lowP or highP
+				local vol = (type(rec.a) == "table" and tonumber(rec.a[rawDay] or rec.a[dNum])) or 0
+				local ts = day0 + dNum * 86400 + 43200 -- полдень, чтобы не плыл день недели по TZ
+				byDay[dNum] = {
+					day = dNum,
+					ts = ts,
+					label = (date and date("%d.%m", ts)) or tostring(dNum),
+					wday = tonumber(date and date("%w", ts)) or 0,
+					minPrice = minP,
+					maxPrice = maxP,
+					volume = vol,
+				}
+			end
+		end
+	end
+	local curP = self:GetAuctionPrice(itemID)
+	local now = time and time() or 0
+	if curP and curP > 0 and now > day0 then
+		local todayNum = math.floor((now - day0) / 86400)
+		local existing = byDay[todayNum]
+		if not existing then
+			byDay[todayNum] = {
+				day = todayNum,
+				ts = now,
+				label = (date and date("%d.%m", now)) or tostring(todayNum),
+				wday = tonumber(date and date("%w", now)) or 0,
+				minPrice = curP,
+				maxPrice = curP,
+				volume = 0,
+				isToday = true,
+			}
+		else
+			existing.isToday = true
+			if curP < existing.minPrice then
+				existing.minPrice = curP
+			end
+			if curP > existing.maxPrice then
+				existing.maxPrice = curP
+			end
+		end
+	end
+	for _, pt in pairs(byDay) do
+		points[#points + 1] = pt
+	end
+	table.sort(points, function(a, b)
+		return (a.day or 0) < (b.day or 0)
+	end)
+	if #points > maxDays then
+		local trimmed = {}
+		for i = #points - maxDays + 1, #points do
+			trimmed[#trimmed + 1] = points[i]
+		end
+		points = trimmed
+	end
+	return points
+end
+
+function ns:GetItemPriceAnalysis(itemID, craftCost)
+	local points = self:GetItemPriceHistory(itemID, 21)
+	local currentPrice = self:GetAuctionPrice(itemID)
+	if (not currentPrice or currentPrice <= 0) and #points > 0 then
+		currentPrice = points[#points].minPrice
+	end
+	local sumP, minP, maxP = 0, nil, nil
+	local wdaySum, wdayCnt = {}, {}
+	for _, pt in ipairs(points) do
+		local p = pt.minPrice or 0
+		sumP = sumP + p
+		if not minP or p < minP then minP = p end
+		if not maxP or p > maxP then maxP = p end
+		local wd = pt.wday
+		if wd ~= nil then
+			wdaySum[wd] = (wdaySum[wd] or 0) + p
+			wdayCnt[wd] = (wdayCnt[wd] or 0) + 1
+		end
+	end
+	local avgPrice = (#points > 0) and math.floor(sumP / #points + 0.5) or currentPrice
+	local diffPct = (currentPrice and avgPrice and avgPrice > 0)
+		and math.floor((currentPrice - avgPrice) / avgPrice * 100 + 0.5) or 0
+	local signal = "normal"
+	if #points >= 2 then
+		if diffPct >= 10 then
+			signal = "sell_now"
+		elseif diffPct <= -10 then
+			signal = "hold"
+		end
+	end
+
+	-- Лучший/худший день недели (если есть хотя бы 5 дней и >= 2 разных дней недели)
+	local distinctWdays = 0
+	local bestWday, bestWdayAvg, worstWday, worstWdayAvg = nil, nil, nil, nil
+	for wd, s in pairs(wdaySum) do
+		local c = wdayCnt[wd] or 0
+		if c > 0 then
+			distinctWdays = distinctWdays + 1
+			local a = s / c
+			if not bestWdayAvg or a > bestWdayAvg then
+				bestWday, bestWdayAvg = wd, a
+			end
+			if not worstWdayAvg or a < worstWdayAvg then
+				worstWday, worstWdayAvg = wd, a
+			end
+		end
+	end
+	local bestWdayPct, worstWdayPct = nil, nil
+	if #points >= 5 and distinctWdays >= 2 and avgPrice and avgPrice > 0 then
+		bestWdayPct = math.floor((bestWdayAvg - avgPrice) / avgPrice * 100 + 0.5)
+		worstWdayPct = math.floor((worstWdayAvg - avgPrice) / avgPrice * 100 + 0.5)
+	else
+		bestWday, worstWday = nil, nil
+	end
+
+	-- Лучший слот времени суток из 4-слотовой статистики TradeFlow
+	local slotEntry = self.realmDB and self.realmDB.priceTimeSlots and self.realmDB.priceTimeSlots[itemID]
+	local slotCount, slotSum = 0, 0
+	local bestSlot, bestSlotAvg, worstSlot, worstSlotAvg = nil, nil, nil, nil
+	if type(slotEntry) == "table" then
+		for idx = 1, 4 do
+			local b = slotEntry[idx]
+			if type(b) == "table" and (tonumber(b.n) or 0) > 0 and (tonumber(b.avg) or 0) > 0 then
+				slotCount = slotCount + 1
+				slotSum = slotSum + b.avg
+				if not bestSlotAvg or b.avg > bestSlotAvg then
+					bestSlot, bestSlotAvg = idx, b.avg
+				end
+				if not worstSlotAvg or b.avg < worstSlotAvg then
+					worstSlot, worstSlotAvg = idx, b.avg
+				end
+			end
+		end
+	end
+	local bestSlotPct = nil
+	if slotCount >= 2 and slotSum > 0 then
+		local meanSlot = slotSum / slotCount
+		bestSlotPct = math.floor((bestSlotAvg - meanSlot) / meanSlot * 100 + 0.5)
+	else
+		bestSlot, worstSlot = nil, nil
+	end
+
+	return {
+		itemID = itemID,
+		points = points,
+		currentPrice = currentPrice,
+		avgPrice = avgPrice,
+		minPrice = minP,
+		maxPrice = maxP,
+		craftCost = craftCost,
+		diffPct = diffPct,
+		signal = signal,
+		bestWday = bestWday,
+		bestWdayPct = bestWdayPct,
+		worstWday = worstWday,
+		worstWdayPct = worstWdayPct,
+		slotCount = slotCount,
+		bestSlot = bestSlot,
+		bestSlotPct = bestSlotPct,
+		worstSlot = worstSlot,
+	}
+end
+
 local function RecordAuctionStock(itemID, minPrice, qtyAtMin, totalQty, tiers, isAggregate)
 	if not (ns.realmDB and itemID and itemID > 0 and minPrice and minPrice > 0) then
 		return
@@ -716,12 +986,14 @@ local function RecordAuctionStock(itemID, minPrice, qtyAtMin, totalQty, tiers, i
 		slot = {}
 		ns.realmDB.ahStock[itemID] = slot
 	end
+	local now = time and time() or 0
 	slot.price = minPrice
 	slot.qty = qtyAtMin or totalQty or 0
 	slot.total = totalQty or qtyAtMin or 0
 	slot.tiers = tiers
 	slot.isAggregate = isAggregate and true or false
-	slot.ts = time and time() or 0
+	slot.ts = now
+	RecordPriceTimeSlot(itemID, minPrice, now)
 	local snipes = ns.GetSnipeTargets and ns:GetSnipeTargets()
 	if snipes and snipes[itemID] and ns.NotifyModules then
 		ns:NotifyModules("OnAuctionStockUpdated", itemID)

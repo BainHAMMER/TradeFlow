@@ -1,5 +1,34 @@
 # Changelog / Список изменений
 
+## v1.0.19
+### RU
+- **График истории цен и рекомендации по продаже:** в «Деталях рецепта» появилась кнопка **«График цен»** — всплывающее окно с 21-дневным графиком цены готового предмета из Auctionator, линиями средней цены и себестоимости крафта, интерактивным тултипом по дням, сигналом «выставлять сейчас / придержать», анализом лучших дней недели и встроенным 4-слотовым трекером лучшего времени суток (`Ночь / Утро / День / Вечер`).
+- **Умный Снайпер, привязанный к очереди крафта:**
+  - Новая галка **«Ограничить объём очередью крафта»** в настройках Снайпера — выкупает только недостающие реагенты с учётом сумок, банка и уже купленного в почте (авто-сверка при открытии АХ, почты, банка и изменении сумок).
+  - При добавлении целей снайпа из рецепта или Списка покупок автоматически добавляется и базовое сырьё (руда, камни, ткань и т.д.), если у персонажа изучен рецепт переработки, с потолком цены от готового полуфабриката.
+  - Умная сортировка целей Снайпера: активные хиты → активные цели по близости к порогу → докупленные → не в очереди → на паузе.
+  - Убран устаревший список `TradeFlow: Снайпер` в Auctionator (старый список удаляется автоматически); одноразовая миграция снимает старую галку авто-скана у обновившихся пользователей.
+- **Динамическая очередь и Список покупок:**
+  - Очередь автоматически подставляет изученные подкрафты промежуточных реагентов (включая многоуровневые цепочки вроде `Руда → Слиток → Сталь`), когда сырьё появляется в сумках, и убирает лишние авто-подкрафты при прямой покупке полуфабрикатов.
+  - Список покупок теперь вычитает уже купленные на АХ товары в почте (показывая `| Почта: N`) и по умолчанию скрывает остатки альтов.
+- **Ожидаемая выручка в Логе заработка:** в шапке Лога появились 3 отдельные графы — **`На АХ`** (активные лоты), **`В пути`** (проданные лоты в 1-часовой доставке) и **`В почте`** (готовые к забору письма) с подробным тултипом и разбивкой по персонажам.
+- **Упорядоченные Настройки:** глобальные опции, влияющие на несколько экранов (**«Продажа торговцу»**, **«Добавлять промежуточные реагенты»**, **«Учитывать альтов»**), перенесены в общее окно «Настройки», освободив шапку окна, Детали рецепта и вкладку Заработка.
+
+### EN
+- **Price History Chart & Sell-Time Recommendations:** added a **Price Chart** button in Recipe Details opening a popup with a 21-day Auctionator price chart, average price and craft cost reference lines, daily hover tooltips, sell/hold market signals, best/worst weekday analysis, and a lightweight 4-slot time-of-day tracker (`Night / Morning / Day / Evening`).
+- **Queue-Aware Sniper & Raw Reagent Expansion:**
+  - Added **Limit purchases to crafting queue** in Sniper Settings — caps buyouts to remaining queue needs accounting for bags, bank, and items already bought in mail (auto-reconciled on AH/mail/bank/bag updates).
+  - Adding snipe targets from a recipe or Shopping List now also expands learned raw reagents (ores, stones, cloth, etc.) capped by the parent intermediate's target price.
+  - Smart Sniper list sorting: active hits → active targets by price closeness → fulfilled → not in queue → paused.
+  - Removed the legacy `TradeFlow: Sniper` Auctionator shopping list (auto-cleaned once on AH open) and added a one-time migration turning off legacy `snipeAutoScan = true`.
+- **Dynamic Queue Subcrafts & Mail-Aware Shopping List:**
+  - The queue automatically inserts learned intermediate subcrafts (up to 3-level chains like `Ore → Iron Bar → Steel Bar`) when raw materials arrive in bags, and trims auto-inserted subcrafts if intermediates are bought directly.
+  - The Shopping List now subtracts pending AH purchases in mail (`| Mail: N`) and hides alt counts by default.
+- **Pending AH Gold in Profit Log:** added 3 separate header columns — **`On AH`** (active listings), **`In transit`** (1h sold delivery), and **`In mail`** (uncollected sales) with a per-character tooltip breakdown.
+- **Cleaner Settings Organization:** moved multi-screen options (**Vendor sell deduction**, **Auto-queue intermediate subcrafts**, **Include alts**) into global Settings, decluttering the header, Details, and Profit tabs.
+
+---
+
 ## v1.0.18
 ### RU
 - **Точный учёт покупок на аукционе (Касса и `(факт)`):** устранены пропуски закупок товаров с аукциона при паузе >15 сек перед подтверждением, закрытии окна подтверждения или выкупе через стандартный попап Blizzard после старта снайпером — реальная сумма списания теперь надёжно фиксируется в Кассе и себестоимости крафта.

@@ -28,8 +28,7 @@ local lastAutoScanAt = -30
 local lastExternalAhActivityAt = -30
 local autoScanTimerToken = 0
 local lastChatHitAt = {}
-local lastSnipeListSig = nil
-local snipeSyncToken = 0
+local legacySnipeListCleaned = false
 local pendingUiRefresh = false
 local hookedAuctionFrames = {}
 local pendingBuy = nil
@@ -318,6 +317,286 @@ ScheduleNextSnipeAutoScan = function(delayOverride)
 	end)
 end
 
+local QUEUE_PENDING_MAX_AGE = 30 * 86400
+
+local function EnsureQueuePendingDB()
+	if not ns.charDB then
+		return {}
+	end
+	ns.charDB.snipeQueuePending = ns.charDB.snipeQueuePending or {}
+	return ns.charDB.snipeQueuePending
+end
+
+local function GetOwnedBagAndBankCount(itemID)
+	if not itemID or itemID <= 0 then
+		return 0
+	end
+	local inBags = ns.GetBagCount and ns:GetBagCount(itemID) or 0
+	local inBank = ns.GetBankCount and ns:GetBankCount(itemID) or 0
+	return inBags + inBank
+end
+
+function ns:GetPendingMailCount(itemID)
+	if not itemID or itemID <= 0 then
+		return 0
+	end
+	local pending = EnsureQueuePendingDB()
+	local entry = pending[itemID]
+	if type(entry) == "table" then
+		return math.max(0, tonumber(entry.qty) or 0)
+	end
+	return 0
+end
+
+function ns:IsSnipeQueueCapEnabled()
+	return (self.db and self.db.options and self.db.options.snipeLimitByQueue == true)
+end
+
+function ns:OnSnipeQueueAhPurchase(itemID, qty)
+	if not (itemID and itemID > 0 and qty and qty > 0) then
+		return
+	end
+	local pending = EnsureQueuePendingDB()
+	local now = time and time() or 0
+	local curHave = GetOwnedBagAndBankCount(itemID)
+	local entry = pending[itemID]
+	if type(entry) == "table" then
+		local prevHave = tonumber(entry.lastHave) or curHave
+		if curHave > prevHave then
+			entry.qty = math.max(0, (tonumber(entry.qty) or 0) - (curHave - prevHave))
+		end
+		entry.qty = (tonumber(entry.qty) or 0) + qty
+		entry.lastHave = curHave
+		entry.ts = now
+	else
+		pending[itemID] = {
+			qty = qty,
+			lastHave = curHave,
+			ts = now,
+		}
+	end
+	if self:IsSnipeQueueCapEnabled() then
+		self:RefreshSnipeUI()
+	end
+	if self.RefreshQueueAndShoppingView then
+		self:RefreshQueueAndShoppingView()
+	end
+end
+
+function ns:ReconcileSnipeQueuePending(rescanBags)
+	if rescanBags and self.ScanBagsNow then
+		self:ScanBagsNow(true)
+	end
+	local pending = EnsureQueuePendingDB()
+	local now = time and time() or 0
+	local changed = false
+	for itemID, entry in pairs(pending) do
+		if type(entry) ~= "table" or (tonumber(entry.qty) or 0) <= 0
+			or (now > 0 and (tonumber(entry.ts) or 0) > 0 and (now - entry.ts) > QUEUE_PENDING_MAX_AGE)
+		then
+			pending[itemID] = nil
+			changed = true
+		else
+			local curHave = GetOwnedBagAndBankCount(itemID)
+			local prevHave = tonumber(entry.lastHave) or 0
+			if curHave > prevHave then
+				local newQty = math.max(0, (tonumber(entry.qty) or 0) - (curHave - prevHave))
+				if newQty ~= entry.qty then
+					changed = true
+				end
+				entry.qty = newQty
+			end
+			entry.lastHave = curHave
+			if (entry.qty or 0) <= 0 then
+				pending[itemID] = nil
+				changed = true
+			end
+		end
+	end
+	return changed
+end
+
+local function ReconcileSnipeQueuePendingWithInbox()
+	local pending = EnsureQueuePendingDB()
+	if next(pending) == nil or not GetInboxNumItems then
+		return false
+	end
+	local changed = ns:ReconcileSnipeQueuePending(false)
+	if next(pending) == nil then
+		return changed
+	end
+	local numItems, totalItems = GetInboxNumItems()
+	numItems = tonumber(numItems) or 0
+	totalItems = tonumber(totalItems) or numItems
+	if totalItems > numItems then
+		return changed
+	end
+	local inboxCounts = {}
+	local maxAtt = ATTACHMENTS_MAX_RECEIVE or 12
+	for i = 1, numItems do
+		for a = 1, maxAtt do
+			local itemID, count = nil, nil
+			if GetInboxItem then
+				local _, id, _, cnt = GetInboxItem(i, a)
+				if type(id) == "number" and id > 0 then
+					itemID = id
+					count = tonumber(cnt) or 1
+				end
+			end
+			if not itemID and GetInboxItemLink then
+				local link = GetInboxItemLink(i, a)
+				local id = link and tonumber(link:match("item:(%d+)"))
+				if id and id > 0 then
+					itemID = id
+					count = count or 1
+				end
+			end
+			if itemID and itemID > 0 then
+				inboxCounts[itemID] = (inboxCounts[itemID] or 0) + math.max(1, count or 1)
+			end
+		end
+	end
+	for itemID, entry in pairs(pending) do
+		local inMail = inboxCounts[itemID] or 0
+		if (tonumber(entry.qty) or 0) > inMail then
+			changed = true
+			if inMail > 0 then
+				entry.qty = inMail
+			else
+				pending[itemID] = nil
+			end
+		end
+	end
+	return changed
+end
+
+local function ExpandLearnedRawReagents(itemID, parentMaxPrice, ratio, outFn, visited, depth)
+	depth = depth or 0
+	if depth >= 3 or not (itemID and itemID > 0) then
+		return
+	end
+	visited = visited or {}
+	local prodID, rec = ns.FindBestLearnedProducer and ns:FindBestLearnedProducer(itemID, visited)
+	if not (prodID and rec) then
+		return
+	end
+	visited[prodID] = true
+	local numMade = math.max(1, rec.numMade or 1)
+	local vendorCost = 0
+	local ahReagents = {}
+	local totalOtherAhCost = 0
+	for _, rg in ipairs(rec.reagents) do
+		if rg.itemID and rg.itemID > 0 and (rg.quantity or 0) > 0 then
+			if ns.IsVendorItem and ns:IsVendorItem(rg.itemID) then
+				local vp = ns.GetVendorPrice and ns:GetVendorPrice(rg.itemID) or 0
+				vendorCost = vendorCost + vp * rg.quantity
+			else
+				local curP = (ns.GetSnipeLiveMarketPrice and ns:GetSnipeLiveMarketPrice(rg.itemID))
+					or (ns.GetAuctionPrice and ns:GetAuctionPrice(rg.itemID))
+				ahReagents[#ahReagents + 1] = {
+					itemID = rg.itemID,
+					qty = rg.quantity,
+					curP = curP,
+				}
+				if curP and curP > 0 then
+					totalOtherAhCost = totalOtherAhCost + curP * rg.quantity
+				end
+			end
+		end
+	end
+	local ahBudget = (parentMaxPrice and parentMaxPrice > 0) and (parentMaxPrice * numMade - vendorCost) or nil
+	for _, rg in ipairs(ahReagents) do
+		if rg.curP and rg.curP > 0 then
+			local targetP = math.max(1, math.floor(rg.curP * ratio + 0.5))
+			if ahBudget and ahBudget > 0 then
+				local otherCost = (#ahReagents > 1) and math.max(0, totalOtherAhCost - rg.curP * rg.qty) or 0
+				local availForThis = ahBudget - otherCost
+				if availForThis > 0 then
+					local capP = math.max(1, math.floor(availForThis / math.max(1, rg.qty)))
+					if capP < targetP then
+						targetP = capP
+					end
+				end
+			end
+			outFn(rg.itemID, rg.curP, targetP, prodID)
+			ExpandLearnedRawReagents(rg.itemID, targetP, ratio, outFn, visited, depth + 1)
+		end
+	end
+	visited[prodID] = nil
+end
+
+local function ComputeIndirectRawNeed(shopping, pending, targetItemID)
+	local totalNeed = 0
+	local function Walk(parentID, neededOut, visited, depth)
+		if depth >= 3 or neededOut <= 0 then
+			return
+		end
+		local prodID, rec = ns.FindBestLearnedProducer and ns:FindBestLearnedProducer(parentID, visited)
+		if not (prodID and rec) then
+			return
+		end
+		visited[prodID] = true
+		local crafts = math.ceil(neededOut / math.max(1, rec.numMade or 1))
+		for _, rg in ipairs(rec.reagents) do
+			if rg.itemID and rg.itemID > 0 and (rg.quantity or 0) > 0 then
+				local rgNeed = crafts * rg.quantity
+				if rg.itemID == targetItemID then
+					totalNeed = totalNeed + rgNeed
+				elseif not (ns.IsVendorItem and ns:IsVendorItem(rg.itemID)) then
+					local pEntry = pending[rg.itemID]
+					local rgPending = (type(pEntry) == "table" and tonumber(pEntry.qty)) or 0
+					local rgOwned = GetOwnedBagAndBankCount(rg.itemID)
+					local rgShort = math.max(0, rgNeed - rgOwned - math.max(0, rgPending))
+					if rgShort > 0 then
+						Walk(rg.itemID, rgShort, visited, depth + 1)
+					end
+				end
+			end
+		end
+		visited[prodID] = nil
+	end
+	for _, sItem in ipairs(shopping or {}) do
+		local sRem = math.max(0, tonumber(sItem.toBuy) or 0)
+		if sItem.itemID and sItem.itemID ~= targetItemID and sRem > 0 then
+			Walk(sItem.itemID, sRem, {}, 0)
+		end
+	end
+	return totalNeed
+end
+
+function ns:GetSnipeQueueRemaining(itemID)
+	if not self:IsSnipeQueueCapEnabled() then
+		return nil, 0, 0
+	end
+	if not itemID or itemID <= 0 then
+		return 0, 0, 0
+	end
+	local shopping = self.GetShoppingList and self:GetShoppingList() or {}
+	local directEntry = nil
+	for _, item in ipairs(shopping) do
+		if item.itemID == itemID then
+			directEntry = item
+			break
+		end
+	end
+	local pending = EnsureQueuePendingDB()
+	local pendingQty = (type(pending[itemID]) == "table" and tonumber(pending[itemID].qty)) or 0
+	pendingQty = math.max(0, pendingQty)
+	local indirectNeed = ComputeIndirectRawNeed(shopping, pending, itemID)
+	local rem, toBuy
+	if directEntry then
+		local directToBuy = math.max(0, tonumber(directEntry.toBuy) or 0)
+		local excessOwned = math.max(0, ((directEntry.inBank or 0) + (directEntry.inMail or 0)) - (directEntry.missing or 0))
+		rem = directToBuy + math.max(0, indirectNeed - excessOwned)
+		toBuy = rem + pendingQty
+	else
+		local owned = GetOwnedBagAndBankCount(itemID)
+		rem = math.max(0, indirectNeed - owned - pendingQty)
+		toBuy = math.max(0, indirectNeed - owned)
+	end
+	return rem, toBuy, pendingQty
+end
+
 function ns:GetSnipeTargets()
 	return EnsureSnipeDB()
 end
@@ -336,10 +615,13 @@ end
 
 function ns:GetActiveSnipeTargetList()
 	local targets = EnsureSnipeDB()
+	local capByQueue = self:IsSnipeQueueCapEnabled()
 	local list = {}
 	for _, t in pairs(targets) do
 		if t and t.enabled ~= false then
-			list[#list + 1] = t
+			if (not capByQueue) or ((self:GetSnipeQueueRemaining(t.itemID) or 0) > 0) then
+				list[#list + 1] = t
+			end
 		end
 	end
 	table.sort(list, function(a, b)
@@ -365,7 +647,6 @@ function ns:SetSnipeTargetEnabled(itemID, enabled)
 			ScheduleNextSnipeAutoScan()
 		end
 	end
-	self:SyncSnipeShoppingList(true)
 	self:RefreshSnipeUI()
 end
 
@@ -390,7 +671,6 @@ function ns:AddSnipeTarget(itemID, maxPrice, recipeID, deferSync, isManual)
 	}
 	self:EvaluateSnipeItem(itemID, true)
 	if not deferSync then
-		self:SyncSnipeShoppingList(true)
 		self:RefreshSnipeUI()
 		if not activeSnipeBatch then
 			ScheduleNextSnipeAutoScan()
@@ -473,6 +753,9 @@ function ns:FormatSnipeLimitsSummary()
 	end
 	if maxQty > 0 then
 		parts[#parts + 1] = "x" .. maxQty
+	end
+	if self:IsSnipeQueueCapEnabled() then
+		parts[#parts + 1] = L["SNIPE_LIMIT_QUEUE_SHORT"]
 	end
 	if #parts == 0 then
 		return L["SNIPE_LIMIT_UNLIMITED"]
@@ -701,22 +984,30 @@ function ns:GetRecipeSnipePreview(recipeID, discountRatio, craftPlan)
 	local seenItems = {}
 	local visitedRecipes = {}
 
-	local function AddAhReagent(itemID, curPrice)
+	local function AddAhReagent(itemID, curPrice, customMaxP)
 		if not (itemID and curPrice and curPrice > 0) or seenItems[itemID] then
-			return
+			return nil
 		end
 		seenItems[itemID] = true
-		local maxP = math.max(1, math.floor(curPrice * ratio + 0.5))
+		local maxP = (customMaxP and customMaxP > 0) and customMaxP or math.max(1, math.floor(curPrice * ratio + 0.5))
 		local watched = targets[itemID] ~= nil
 		if not watched then
 			newCount = newCount + 1
 		end
+		local effMax = targets[itemID] and targets[itemID].maxPrice or maxP
 		items[#items + 1] = {
 			itemID = itemID,
 			curPrice = curPrice,
-			maxPrice = targets[itemID] and targets[itemID].maxPrice or maxP,
+			maxPrice = effMax,
 			watched = watched,
 		}
+		return effMax
+	end
+
+	local function AddRawReagents(parentItemID, parentMaxP)
+		ExpandLearnedRawReagents(parentItemID, parentMaxP, ratio, function(rawID, rawCurP, rawMaxP)
+			AddAhReagent(rawID, rawCurP, rawMaxP)
+		end, visitedRecipes, 0)
 	end
 
 	local function Collect(rID)
@@ -732,17 +1023,18 @@ function ns:GetRecipeSnipePreview(recipeID, discountRatio, craftPlan)
 		for _, b in ipairs(breakdown) do
 			if b.itemID then
 				if b.source == "ah" and b.unitPrice and b.unitPrice > 0 then
-					AddAhReagent(b.itemID, b.unitPrice)
+					local effMax = AddAhReagent(b.itemID, b.unitPrice)
+					AddRawReagents(b.itemID, effMax)
 				elseif b.source == "craft" and b.subRecipeID then
-					if craftPlan and craftPlan[b.itemID] == false then
-						local ahP = self.GetAuctionPrice and self:GetAuctionPrice(b.itemID)
-						if ahP and ahP > 0 then
-							AddAhReagent(b.itemID, ahP)
-						else
-							Collect(b.subRecipeID)
-						end
-					else
+					local ahP = (self.GetSnipeLiveMarketPrice and self:GetSnipeLiveMarketPrice(b.itemID))
+						or (self.GetAuctionPrice and self:GetAuctionPrice(b.itemID))
+					if ahP and ahP > 0 then
+						AddAhReagent(b.itemID, ahP)
+					end
+					if not (craftPlan and craftPlan[b.itemID] == false and ahP and ahP > 0) then
 						Collect(b.subRecipeID)
+					else
+						AddRawReagents(b.itemID, math.max(1, math.floor(ahP * ratio + 0.5)))
 					end
 				end
 			end
@@ -765,7 +1057,6 @@ function ns:AddRecipeReagentsToSnipe(recipeID, discountRatio, craftPlan)
 		end
 	end
 	if added > 0 then
-		self:SyncSnipeShoppingList(true)
 		self:RefreshSnipeUI()
 		if not activeSnipeBatch then
 			ScheduleNextSnipeAutoScan()
@@ -781,15 +1072,22 @@ function ns:ImportShoppingToSnipe(discountRatio)
 	local added = 0
 	for _, item in ipairs(shopping) do
 		local buyQty = (item.toBuy ~= nil) and item.toBuy or item.missing
-		if item.itemID and item.source == "ah" and (buyQty or 0) > 0 and item.unitPrice and item.unitPrice > 0 and not targets[item.itemID] then
-			local maxP = math.max(1, math.floor(item.unitPrice * ratio + 0.5))
-			if self:AddSnipeTarget(item.itemID, maxP, nil, true) then
-				added = added + 1
+		if item.itemID and item.source == "ah" and (buyQty or 0) > 0 and item.unitPrice and item.unitPrice > 0 then
+			local parentMax = targets[item.itemID] and targets[item.itemID].maxPrice
+				or math.max(1, math.floor(item.unitPrice * ratio + 0.5))
+			if not targets[item.itemID] then
+				if self:AddSnipeTarget(item.itemID, parentMax, nil, true) then
+					added = added + 1
+				end
 			end
+			ExpandLearnedRawReagents(item.itemID, parentMax, ratio, function(rawID, _, rawMaxP, prodID)
+				if not targets[rawID] and self:AddSnipeTarget(rawID, rawMaxP, prodID, true) then
+					added = added + 1
+				end
+			end, {}, 0)
 		end
 	end
 	if added > 0 then
-		self:SyncSnipeShoppingList(true)
 		self:RefreshSnipeUI()
 		if not activeSnipeBatch then
 			ScheduleNextSnipeAutoScan()
@@ -809,7 +1107,6 @@ function ns:SetSnipeTargetPrice(itemID, maxPrice, isManual)
 	t.ts = time and time() or 0
 	t.lowStreak = 0
 	self:EvaluateSnipeItem(itemID, true)
-	self:SyncSnipeShoppingList(true)
 	self:RefreshSnipeUI()
 	return true
 end
@@ -831,18 +1128,8 @@ function ns:ResetSnipeTargetPin(itemID)
 		t.ts = now
 	end
 	self:EvaluateSnipeItem(itemID, true)
-	self:SyncSnipeShoppingList(true)
 	self:RefreshSnipeUI()
 	return true
-end
-
-function ns:AdjustSnipeTarget(itemID, factor)
-	local targets = EnsureSnipeDB()
-	local t = targets[itemID]
-	if not t then
-		return
-	end
-	self:SetSnipeTargetPrice(itemID, math.max(1, math.floor((t.maxPrice or 1) * factor + 0.5)), true)
 end
 
 function ns:RepriceSnipeTargets(ratio)
@@ -865,7 +1152,6 @@ function ns:RepriceSnipeTargets(ratio)
 			end
 		end
 	end
-	self:SyncSnipeShoppingList(true)
 	self:RefreshSnipeUI()
 	self:Print(string.format(L["SNIPE_REPRICED_MSG"], updated, discPct))
 	return updated
@@ -878,7 +1164,6 @@ function ns:RemoveSnipeTarget(itemID)
 		self.snipeHits[itemID] = nil
 	end
 	lastChatHitAt[itemID] = nil
-	self:SyncSnipeShoppingList(true)
 	self:RefreshSnipeUI()
 end
 
@@ -888,7 +1173,6 @@ function ns:ClearSnipeTargets()
 	end
 	self.snipeHits = {}
 	wipe(lastChatHitAt)
-	self:SyncSnipeShoppingList(true)
 	self:RefreshSnipeUI()
 end
 
@@ -959,8 +1243,9 @@ function ns:EvaluateSnipeItem(itemID, silent)
 
 	if bestPrice then
 		local prev = self.snipeHits[itemID]
+		local queueBlocked = self:IsSnipeQueueCapEnabled() and ((self:GetSnipeQueueRemaining(itemID) or 0) <= 0)
 		local isPriceAlert = (not prev) or (prev.silentOnly == true) or (bestPrice < prev.bestPrice)
-		local alerted = (not silent) and isPriceAlert and IsAuctionHouseOpen()
+		local alerted = (not silent) and (not queueBlocked) and isPriceAlert and IsAuctionHouseOpen()
 		local discountPct = (target.maxPrice > 0)
 			and math.max(0, math.floor((target.maxPrice - bestPrice) / target.maxPrice * 100 + 0.5))
 			or 0
@@ -1003,9 +1288,12 @@ function ns:EvaluateSnipeItem(itemID, silent)
 end
 
 function ns:GetSnipeHitList()
+	local capByQueue = self:IsSnipeQueueCapEnabled()
 	local res = {}
 	for _, hit in pairs(self.snipeHits or {}) do
-		res[#res + 1] = hit
+		if (not capByQueue) or ((self:GetSnipeQueueRemaining(hit.itemID) or 0) > 0) then
+			res[#res + 1] = hit
+		end
 	end
 	table.sort(res, function(a, b)
 		if (a.discountPct or 0) ~= (b.discountPct or 0) then
@@ -1042,58 +1330,21 @@ local function SafeAuctionatorMaxPrice(target)
 	return q
 end
 
-function ns:SyncSnipeShoppingList(silent)
+local function CleanupLegacySnipeShoppingList()
+	if legacySnipeListCleaned then
+		return
+	end
 	local api = Auctionator and Auctionator.API and Auctionator.API.v1
-	if not (api and api.CreateShoppingList and api.ConvertToSearchString) then
+	if not (api and api.GetShoppingListItems and api.DeleteShoppingList) then
 		return
 	end
-	local targets = self:GetActiveSnipeTargetList()
-	local listName = L["SNIPE_LIST_NAME"]
-	local parts = {}
-	for _, t in ipairs(targets) do
-		parts[#parts + 1] = (t.itemID or 0) .. ":" .. (t.maxPrice or 0)
+	legacySnipeListCleaned = true
+	for _, listName in ipairs({ "TradeFlow: Снайпер", "TradeFlow: Sniper" }) do
+		local ok, existing = pcall(api.GetShoppingListItems, ADDON_NAME, listName)
+		if ok and existing then
+			pcall(api.DeleteShoppingList, ADDON_NAME, listName)
+		end
 	end
-	local sig = listName .. "|" .. table.concat(parts, ",")
-	snipeSyncToken = snipeSyncToken + 1
-	local token = snipeSyncToken
-	if silent and sig == lastSnipeListSig then
-		return
-	end
-
-	if #targets == 0 then
-		lastSnipeListSig = sig
-		if api.GetShoppingListItems and api.DeleteShoppingList then
-			local ok, existing = pcall(api.GetShoppingListItems, ADDON_NAME, listName)
-			if ok and existing then
-				pcall(api.DeleteShoppingList, ADDON_NAME, listName)
-			end
-		end
-		return
-	end
-
-	self:WithLoadedItems(targets, function()
-		if token ~= snipeSyncToken then
-			return
-		end
-		local searches = {}
-		for _, t in ipairs(targets) do
-			local name, _, _, _, loaded = self:GetItemDisplay(t.itemID)
-			if loaded and name then
-				local ok, str = pcall(api.ConvertToSearchString, ADDON_NAME, {
-					searchString = name,
-					isExact = true,
-					maxPrice = SafeAuctionatorMaxPrice(t.maxPrice),
-				})
-				if ok and str then
-					searches[#searches + 1] = str
-				end
-			end
-		end
-		if #searches > 0 then
-			lastSnipeListSig = sig
-			pcall(api.CreateShoppingList, ADDON_NAME, listName, searches)
-		end
-	end)
 end
 
 local function RunAuctionatorSnipeSearch(items, skipPriceFilter)
@@ -1341,7 +1592,6 @@ function ns:SearchSnipeTargetsOnAH(targetOrFilter, ignorePrice)
 		self:LogTrace("SnipeSearchAH", tostring(targetOrFilter or "all"))
 	end
 
-	self:SyncSnipeShoppingList(true)
 	local targets = EnsureSnipeDB()
 	local items = {}
 	local skipPriceFilter = (ignorePrice == true) or (targetOrFilter == "hits")
@@ -1511,6 +1761,13 @@ end
 local function ComputeCommodityBuyQty(itemID, maxPrice, hit)
 	local money = (GetMoney and GetMoney()) or 0
 	local budget, qtyCap, maxSpend, minReserve = ComputeAvailableSnipeBudget(money)
+	if ns:IsSnipeQueueCapEnabled() then
+		local qRem = ns:GetSnipeQueueRemaining(itemID) or 0
+		if qRem <= 0 then
+			return 0, "queue_done", nil
+		end
+		qtyCap = (qtyCap > 0) and math.min(qtyCap, qRem) or qRem
+	end
 	if C_AuctionHouse and C_AuctionHouse.GetNumCommoditySearchResults and C_AuctionHouse.GetCommoditySearchResultInfo then
 		local ok, n = pcall(C_AuctionHouse.GetNumCommoditySearchResults, itemID)
 		if ok and type(n) == "number" and n > 0 then
@@ -1673,6 +1930,9 @@ function ns:BuyFirstSnipeHit()
 				self:Print(string.format(L["SNIPE_BUY_RESERVE_CAP"], ns.FormatMoney(minReserve)))
 			elseif errKind == "budget" then
 				self:Print(string.format(L["SNIPE_BUY_BUDGET_CAP"], ns.FormatMoney(liveMin or maxPrice), ns.FormatMoney(maxSpend)))
+			elseif errKind == "queue_done" then
+				self:Print(L["SNIPE_BUY_QUEUE_DONE"])
+				self:RefreshSnipeUI()
 			else
 				CancelPendingCommodity(string.format(L["SNIPE_BUY_GONE"], label), itemID, liveMin)
 			end
@@ -1709,6 +1969,11 @@ function ns:BuyFirstSnipeHit()
 			self:RefreshSnipeBar()
 		end
 	elseif C_AuctionHouse and C_AuctionHouse.MakeItemKey and C_AuctionHouse.GetNumItemSearchResults and C_AuctionHouse.GetItemSearchResultInfo and C_AuctionHouse.PlaceBid then
+		if self:IsSnipeQueueCapEnabled() and (self:GetSnipeQueueRemaining(itemID) or 0) <= 0 then
+			self:Print(L["SNIPE_BUY_QUEUE_DONE"])
+			self:RefreshSnipeUI()
+			return
+		end
 		local key = C_AuctionHouse.MakeItemKey(itemID)
 		local n = C_AuctionHouse.GetNumItemSearchResults(key) or 0
 		if n == 0 then
@@ -1776,8 +2041,9 @@ function ns:RefreshSnipeBar()
 	local ah = GetActiveAuctionFrame()
 	local enabled = self.IsModuleEnabled and self:IsModuleEnabled("profit")
 	local targets = self:GetActiveSnipeTargetList()
+	local allTargets = self:GetSnipeTargetList()
 	local hits = self:GetSnipeHitList()
-	if not (ah and enabled and (#targets > 0 or pendingBuy)) then
+	if not (ah and enabled and (#targets > 0 or #allTargets > 0 or pendingBuy)) then
 		if snipeBar then
 			snipeBar:Hide()
 		end
@@ -1990,6 +2256,12 @@ function ns:RefreshSnipeBar()
 				if qtyCap > 0 then
 					qty = math.min(qty, qtyCap)
 				end
+				if self:IsSnipeQueueCapEnabled() then
+					local qRem = self:GetSnipeQueueRemaining(first.itemID) or 0
+					if qRem > 0 then
+						qty = math.min(qty, qRem)
+					end
+				end
 			end
 			snipeBar.buyBtn:SetText(string.format(L["SNIPE_BUY_BTN"], qty))
 			snipeBar.buyBtn:SetEnabled(true)
@@ -2075,12 +2347,13 @@ local function FillSniperSettingsInputs(sf)
 	sf.discountPctBox:SetText(tostring(ns:GetSnipeDiscountPct()))
 	sf.cbAutoScan:SetChecked(ns.db and ns.db.options and ns.db.options.snipeAutoScan == true)
 	sf.cbAutoReprice:SetChecked(not (ns.db and ns.db.options and ns.db.options.snipeAutoReprice == false))
+	sf.cbLimitByQueue:SetChecked(ns.db and ns.db.options and ns.db.options.snipeLimitByQueue == true)
 end
 
 function ns:ToggleSniperSettingsFrame(anchorBtn, anchorKind)
 	if not sniperSettingsFrame then
 		local sf = CreateFrame("Frame", "TradeFlowSniperSettingsFrame", UIParent, "BackdropTemplate")
-		sf:SetSize(350, 304)
+		sf:SetSize(350, 330)
 		sf:SetFrameStrata("DIALOG")
 		sf:SetToplevel(true)
 		sf:SetClampedToScreen(true)
@@ -2177,8 +2450,24 @@ function ns:ToggleSniperSettingsFrame(anchorBtn, anchorKind)
 		cbAutoReprice:SetScript("OnLeave", GameTooltip_Hide)
 		sf.cbAutoReprice = cbAutoReprice
 
+		local cbLimitByQueue = CreateFrame("CheckButton", nil, sf, "UICheckButtonTemplate")
+		cbLimitByQueue:SetSize(22, 22)
+		cbLimitByQueue:SetPoint("TOPLEFT", 10, -246)
+		cbLimitByQueue.text = cbLimitByQueue:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		cbLimitByQueue.text:SetPoint("LEFT", cbLimitByQueue, "RIGHT", 4, 0)
+		cbLimitByQueue.text:SetText(L["SNIPE_LIMIT_QUEUE_CB"])
+		cbLimitByQueue:SetHitRectInsets(0, -240, 0, 0)
+		cbLimitByQueue:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_TOP")
+			GameTooltip:SetText(L["SNIPE_LIMIT_QUEUE_CB"], 1, 0.82, 0)
+			GameTooltip:AddLine(L["SNIPE_LIMIT_QUEUE_TIP"], 0.85, 0.85, 0.85, true)
+			GameTooltip:Show()
+		end)
+		cbLimitByQueue:SetScript("OnLeave", GameTooltip_Hide)
+		sf.cbLimitByQueue = cbLimitByQueue
+
 		local hint = sf:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-		hint:SetPoint("TOPLEFT", 12, -248)
+		hint:SetPoint("TOPLEFT", 12, -274)
 		hint:SetPoint("RIGHT", -12, 0)
 		hint:SetJustifyH("LEFT")
 		hint:SetText(L["SNIPE_LIMIT_HINT"])
@@ -2211,6 +2500,7 @@ function ns:ToggleSniperSettingsFrame(anchorBtn, anchorKind)
 			end
 			local autoOn = cbAutoScan:GetChecked() and true or false
 			local autoReprice = cbAutoReprice:GetChecked() and true or false
+			local limitByQueue = cbLimitByQueue:GetChecked() and true or false
 			if ns.db and ns.db.options then
 				ns.db.options.snipeMaxSpend = maxSpend
 				ns.db.options.snipeMinReserve = minReserve
@@ -2219,6 +2509,10 @@ function ns:ToggleSniperSettingsFrame(anchorBtn, anchorKind)
 				ns.db.options.snipeDiscountPct = discPct
 				ns.db.options.snipeAutoReprice = autoReprice
 				ns.db.options.snipeAutoScan = autoOn
+				ns.db.options.snipeLimitByQueue = limitByQueue
+			end
+			if limitByQueue then
+				ns:ReconcileSnipeQueuePending(false)
 			end
 			if autoOn then
 				ScheduleNextSnipeAutoScan()
@@ -2259,10 +2553,10 @@ function ns:ToggleSniperSettingsFrame(anchorBtn, anchorKind)
 				ns.db.options.snipeAutoScanInterval = DEFAULT_SNIPE_AUTOSCAN_INTERVAL
 				ns.db.options.snipeDiscountPct = DEFAULT_SNIPE_DISCOUNT_PCT
 				ns.db.options.snipeAutoReprice = true
+				ns.db.options.snipeAutoScan = false
+				ns.db.options.snipeLimitByQueue = false
 			end
-			if ns.db and ns.db.options and ns.db.options.snipeAutoScan == true then
-				ScheduleNextSnipeAutoScan()
-			end
+			StopSnipeAutoScan()
 			FillSniperSettingsInputs(sf)
 			ns:RefreshSnipeUI()
 			ns:Print(string.format(L["SNIPE_LIMIT_SAVED"], ns:FormatSnipeLimitsSummary()))
@@ -2311,6 +2605,11 @@ for _, ev in ipairs({
 	"COMMODITY_PURCHASE_SUCCEEDED",
 	"COMMODITY_PURCHASE_FAILED",
 	"PLAYER_MONEY",
+	"BAG_UPDATE_DELAYED",
+	"BANKFRAME_OPENED",
+	"PLAYERBANKSLOTS_CHANGED",
+	"MAIL_SHOW",
+	"MAIL_INBOX_UPDATE",
 	"ADDON_ACTION_BLOCKED",
 }) do
 	pcall(snipeEventFrame.RegisterEvent, snipeEventFrame, ev)
@@ -2319,6 +2618,30 @@ snipeEventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
 	if event == "ADDON_ACTION_BLOCKED" then
 		if buyApiDepth > 0 and arg1 == "TradeFlow" then
 			buyApiBlocked = true
+		end
+		return
+	end
+	if event == "BAG_UPDATE_DELAYED" or event == "BANKFRAME_OPENED" or event == "PLAYERBANKSLOTS_CHANGED" then
+		if ns:ReconcileSnipeQueuePending(false) then
+			if ns:IsSnipeQueueCapEnabled() then
+				ns:RefreshSnipeUI()
+			end
+			if ns.RefreshQueueAndShoppingView then
+				ns:RefreshQueueAndShoppingView()
+			end
+		end
+		return
+	end
+	if event == "MAIL_SHOW" or event == "MAIL_INBOX_UPDATE" then
+		if MailFrame and MailFrame:IsShown() then
+			if ReconcileSnipeQueuePendingWithInbox() then
+				if ns:IsSnipeQueueCapEnabled() then
+					ns:RefreshSnipeUI()
+				end
+				if ns.RefreshQueueAndShoppingView then
+					ns:RefreshQueueAndShoppingView()
+				end
+			end
 		end
 		return
 	end
@@ -2331,11 +2654,12 @@ snipeEventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
 	if event == "AUCTION_HOUSE_SHOW" then
 		HookAuctionFrameShow(AuctionHouseFrame)
 		HookAuctionFrameShow(AuctionFrame)
+		ns:ReconcileSnipeQueuePending(true)
 		local targets = ns:GetActiveSnipeTargetList()
 		for _, t in ipairs(targets) do
 			ns:EvaluateSnipeItem(t.itemID, true)
 		end
-		ns:SyncSnipeShoppingList(true)
+		CleanupLegacySnipeShoppingList()
 		ns:RefreshSnipeBar()
 		if C_Timer and C_Timer.After then
 			C_Timer.After(0, function() ns:RefreshSnipeBar() end)

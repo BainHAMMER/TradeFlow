@@ -216,7 +216,6 @@ function ProfitMod:CreateView(parent)
 	end
 
 	f.cbOwned = MakeCheck(L["PROFIT_ONLY_OWNED"], "profitOnlyOwned", 6, sortBtn, 78)
-	f.cbAlts = MakeCheck(L["PROFIT_INCLUDE_ALTS"], "profitIncludeAlts", 80, f.cbOwned, 64)
 
 	local profBtn = CreateFrame("Button", nil, top, "UIPanelButtonTemplate")
 	profBtn:SetSize(160, 20)
@@ -530,14 +529,14 @@ function ProfitMod:CreateView(parent)
 	local logTop = CreateFrame("Frame", nil, f)
 	logTop:SetPoint("TOPLEFT", 8, -28)
 	logTop:SetPoint("TOPRIGHT", -8, -28)
-	logTop:SetHeight(24)
+	logTop:SetHeight(44)
 	logTop:Hide()
 	f.logTop = logTop
 	f.logPeriod = "today"
 
 	local modeBtn = CreateFrame("Button", nil, logTop, "UIPanelButtonTemplate")
 	modeBtn:SetSize(106, 20)
-	modeBtn:SetPoint("LEFT", 0, 0)
+	modeBtn:SetPoint("TOPLEFT", 0, -1)
 	modeBtn:SetScript("OnClick", function()
 		if ns.db and ns.db.options then
 			local cur = ns.GetProfitLogMode and ns:GetProfitLogMode() or "craft"
@@ -571,7 +570,7 @@ function ProfitMod:CreateView(parent)
 
 	local logSummaryText = logTop:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	logSummaryText:SetPoint("LEFT", periodBtn, "RIGHT", 6, 0)
-	logSummaryText:SetPoint("RIGHT", -2, 0)
+	logSummaryText:SetPoint("RIGHT", logTop, "TOPRIGHT", -2, -11)
 	logSummaryText:SetJustifyH("RIGHT")
 	logSummaryText:SetWordWrap(false)
 	if logSummaryText.SetMaxLines then
@@ -595,6 +594,69 @@ function ProfitMod:CreateView(parent)
 		GameTooltip:Show()
 	end)
 	summaryHit:SetScript("OnLeave", GameTooltip_Hide)
+
+	local pendingRow = CreateFrame("Frame", nil, logTop)
+	pendingRow:SetPoint("BOTTOMLEFT", 0, 2)
+	pendingRow:SetPoint("BOTTOMRIGHT", 0, 2)
+	pendingRow:SetHeight(16)
+	pendingRow:EnableMouse(true)
+
+	local logPendingPostedText = pendingRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	logPendingPostedText:SetPoint("LEFT", 2, 0)
+	logPendingPostedText:SetJustifyH("LEFT")
+	logPendingPostedText:SetWordWrap(false)
+	f.logPendingPostedText = logPendingPostedText
+
+	local logPendingTransitText = pendingRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	logPendingTransitText:SetPoint("CENTER", 0, 0)
+	logPendingTransitText:SetJustifyH("CENTER")
+	logPendingTransitText:SetWordWrap(false)
+	f.logPendingTransitText = logPendingTransitText
+
+	local logPendingSoldText = pendingRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	logPendingSoldText:SetPoint("RIGHT", -2, 0)
+	logPendingSoldText:SetJustifyH("RIGHT")
+	logPendingSoldText:SetWordWrap(false)
+	f.logPendingSoldText = logPendingSoldText
+
+	pendingRow:SetScript("OnEnter", function(self)
+		local p = f.pendingGold
+		if not p then
+			return
+		end
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:SetText(L["PROFIT_PENDING_TIP_TITLE"], 1, 0.82, 0)
+		GameTooltip:AddLine(string.format(
+			L["PROFIT_PENDING_TIP_ACTIVE"],
+			ns.FormatMoney(p.activeNet or 0),
+			ns.FormatMoney(p.activeGross or 0),
+			p.activeCount or 0
+		), 1, 0.85, 0.4)
+		GameTooltip:AddLine(string.format(
+			L["PROFIT_PENDING_TIP_AH_SOLD"],
+			ns.FormatMoney(p.ahSoldNet or 0),
+			p.ahSoldCount or 0
+		), 0.4, 1, 0.65)
+		GameTooltip:AddLine(string.format(
+			L["PROFIT_PENDING_TIP_MAIL_SOLD"],
+			ns.FormatMoney(p.mailSoldNet or 0),
+			p.mailSoldCount or 0
+		), 0.4, 1, 0.4)
+		if p.byChar and #p.byChar > 1 then
+			GameTooltip:AddLine(" ")
+			for _, c in ipairs(p.byChar) do
+				GameTooltip:AddDoubleLine(
+					c.charKey,
+					string.format("%s / %s", ns.FormatMoney(c.activeNet or 0), ns.FormatMoney(c.soldNet or 0)),
+					0.8, 0.85, 1, 1, 1, 1
+				)
+			end
+		end
+		GameTooltip:AddLine(" ")
+		GameTooltip:AddLine(L["PROFIT_PENDING_TIP_NOTE"], 0.75, 0.75, 0.75, true)
+		GameTooltip:Show()
+	end)
+	pendingRow:SetScript("OnLeave", GameTooltip_Hide)
 
 	local listBox = CreateFrame("Frame", nil, f, "BackdropTemplate")
 	listBox:SetPoint("TOPLEFT", 8, -78)
@@ -1075,22 +1137,41 @@ function ProfitMod:RenderRows()
 				row.sub:SetPoint("RIGHT", row.profitText, "LEFT", -8, 0)
 			elseif isSniper then
 				local itemEnabled = (not ns.IsSnipeTargetEnabled) or ns:IsSnipeTargetEnabled(e)
+				local queueCapOn = ns.IsSnipeQueueCapEnabled and ns:IsSnipeQueueCapEnabled()
+				local qRem, qToBuy, qPending = nil, 0, 0
+				if queueCapOn and ns.GetSnipeQueueRemaining then
+					qRem, qToBuy, qPending = ns:GetSnipeQueueRemaining(e.itemID)
+				end
 				row.enableCb:Show()
 				row.enableCb:SetChecked(itemEnabled)
 				row.icon:ClearAllPoints()
 				row.icon:SetPoint("LEFT", 24, 0)
-				local alpha = itemEnabled and 1 or 0.45
+				local alpha = (not itemEnabled) and 0.45 or ((queueCapOn and (qRem or 0) <= 0) and 0.55 or 1)
 				row.icon:SetAlpha(alpha)
 				row.title:SetAlpha(alpha)
 				row.sub:SetAlpha(alpha)
 				local name, icon, _, _, _, hex = ns:GetItemDisplay(e.itemID)
 				row.icon:SetTexture(icon)
-				local hit = itemEnabled and ns.snipeHits and ns.snipeHits[e.itemID]
+				local hit = itemEnabled and ((not queueCapOn) or (qRem or 0) > 0) and ns.snipeHits and ns.snipeHits[e.itemID]
 				local qtyStr = hit and (ns.FormatSnipeHitQty and ns.FormatSnipeHitQty(hit) or L["SNIPE_LOT_ANY"]) or nil
 				local statusTag = hit
 					and string.format(" |cff40ff40[%s @ %s (-%d%%)]|r", qtyStr, ns.FormatMoney(hit.bestPrice), hit.discountPct or 0)
 					or (not itemEnabled and (" " .. L["SNIPE_PAUSED_TAG"]) or "")
-				row.title:SetText(string.format("%s%s|r%s", hex or "|cffffffff", name, statusTag))
+				local queueTag = ""
+				if queueCapOn then
+					if (qRem or 0) > 0 then
+						if qPending > 0 then
+							queueTag = string.format(" |cff66ccff" .. L["SNIPE_QUEUE_REM_MAIL_FMT"] .. "|r", qRem, qPending)
+						else
+							queueTag = string.format(" |cff66ccff" .. L["SNIPE_QUEUE_REM_FMT"] .. "|r", qRem)
+						end
+					elseif qPending > 0 then
+						queueTag = string.format(" |cff40ff40" .. L["SNIPE_QUEUE_DONE_MAIL_FMT"] .. "|r", qPending)
+					else
+						queueTag = " |cff888888" .. L["SNIPE_QUEUE_NONE_TAG"] .. "|r"
+					end
+				end
+				row.title:SetText(string.format("%s%s|r%s%s", hex or "|cffffffff", name, statusTag, queueTag))
 				local curP = (ns.GetSnipeLiveMarketPrice and ns:GetSnipeLiveMarketPrice(e.itemID)) or ns:GetAuctionPrice(e.itemID)
 				local curStr = curP and ns.FormatMoney(curP) or "|cff888888-|r"
 				if curP and curP > 0 and e.maxPrice and e.maxPrice > 0 then
@@ -1227,18 +1308,29 @@ function ProfitMod:OnRefresh()
 	f.sniperTop:SetShown(isSniper)
 	f.logTop:SetShown(isLog)
 	f.listBox:ClearAllPoints()
-	f.listBox:SetPoint("TOPLEFT", 8, isLog and -56 or (isSniper and -78 or -98))
+	f.listBox:SetPoint("TOPLEFT", 8, isLog and -76 or (isSniper and -78 or -98))
 	f.listBox:SetPoint("BOTTOMRIGHT", -8, 6)
 
 	if isLog then
 		local summary = ns.GetProfitLogSummary and ns:GetProfitLogSummary(f.logPeriod or "today", logMode) or { entries = {}, craftsTotal = 0, opsTotal = 0, profit = 0 }
 		f.logSummary = summary
+		local pending = ns.GetPendingAhGoldSummary and ns:GetPendingAhGoldSummary() or { activeNet = 0, activeCount = 0, soldNet = 0, soldCount = 0 }
+		f.pendingGold = pending
 		f.modeBtn:SetText((logMode == "cashflow") and L["PROFIT_LOG_MODE_CASH"] or L["PROFIT_LOG_MODE_CRAFT"])
 		f.periodBtn:SetText((f.logPeriod == "today") and L["PROFIT_LOG_TODAY"] or L["PROFIT_LOG_ALL"])
 		if logMode == "cashflow" then
 			f.logSummaryText:SetText(string.format(L["PROFIT_LOG_CASH_SUMMARY"], ns.FormatMoney(summary.profit or 0, true), summary.opsTotal or 0))
 		else
 			f.logSummaryText:SetText(string.format(L["PROFIT_LOG_SUMMARY"], ns.FormatMoney(summary.profit or 0, true), summary.craftsTotal or 0))
+		end
+		if f.logPendingPostedText then
+			f.logPendingPostedText:SetText(string.format(L["PROFIT_PENDING_POSTED_FMT"], ns.FormatMoney(pending.activeNet or 0), pending.activeCount or 0))
+		end
+		if f.logPendingTransitText then
+			f.logPendingTransitText:SetText(string.format(L["PROFIT_PENDING_TRANSIT_FMT"], ns.FormatMoney(pending.ahSoldNet or 0), pending.ahSoldCount or 0))
+		end
+		if f.logPendingSoldText then
+			f.logPendingSoldText:SetText(string.format(L["PROFIT_PENDING_SOLD_FMT"], ns.FormatMoney(pending.mailSoldNet or 0), pending.mailSoldCount or 0))
 		end
 		f.entries = summary.entries or {}
 		local maxOff = math.max(0, #f.entries - VISIBLE_ROWS)
@@ -1265,15 +1357,49 @@ function ProfitMod:OnRefresh()
 				ns:EvaluateSnipeItem(t.itemID, true)
 			end
 		end
-		-- Сработавшие хиты всегда наверху списка, отсортированные по величине скидки
-		table.sort(targets, function(a, b)
-			local ha = ns.snipeHits and ns.snipeHits[a.itemID]
-			local hb = ns.snipeHits and ns.snipeHits[b.itemID]
-			if (ha ~= nil) ~= (hb ~= nil) then
-				return ha ~= nil
+		-- Умная сортировка: 1) активные хиты по скидке, 2) активные цели по близости к порогу,
+		-- 3) докупленные / не в очереди (при лимите очереди), 4) на паузе в самом низу.
+		local queueCapOn = ns.IsSnipeQueueCapEnabled and ns:IsSnipeQueueCapEnabled()
+		local sortMeta = {}
+		for _, t in ipairs(targets) do
+			local iid = t.itemID
+			local enabled = (not ns.IsSnipeTargetEnabled) or ns:IsSnipeTargetEnabled(t)
+			local qRem, _, qPending = nil, 0, 0
+			if queueCapOn and ns.GetSnipeQueueRemaining then
+				qRem, _, qPending = ns:GetSnipeQueueRemaining(iid)
 			end
-			if ha and hb and (ha.discountPct or 0) ~= (hb.discountPct or 0) then
-				return (ha.discountPct or 0) > (hb.discountPct or 0)
+			local needed = enabled and ((not queueCapOn) or (qRem or 0) > 0)
+			local hit = needed and ns.snipeHits and ns.snipeHits[iid] or nil
+			local tier
+			if hit then
+				tier = 1
+			elseif needed then
+				tier = 2
+			elseif enabled then
+				tier = (qPending > 0) and 3 or 4
+			else
+				tier = 5
+			end
+			local curP = (ns.GetSnipeLiveMarketPrice and ns:GetSnipeLiveMarketPrice(iid)) or ns:GetAuctionPrice(iid)
+			local diffRatio = (curP and curP > 0 and t.maxPrice and t.maxPrice > 0)
+				and ((curP - t.maxPrice) / t.maxPrice) or 999
+			sortMeta[iid] = {
+				tier = tier,
+				discount = hit and (hit.discountPct or 0) or 0,
+				diffRatio = diffRatio,
+			}
+		end
+		table.sort(targets, function(a, b)
+			local ma = sortMeta[a.itemID]
+			local mb = sortMeta[b.itemID]
+			if ma.tier ~= mb.tier then
+				return ma.tier < mb.tier
+			end
+			if ma.tier == 1 and ma.discount ~= mb.discount then
+				return ma.discount > mb.discount
+			end
+			if ma.tier == 2 and ma.diffRatio ~= mb.diffRatio then
+				return ma.diffRatio < mb.diffRatio
 			end
 			return (a.itemID or 0) < (b.itemID or 0)
 		end)
@@ -1320,7 +1446,6 @@ function ProfitMod:OnRefresh()
 	end
 	f.freshBtn:SetText(filters.freshOnly and L["PROFIT_FRESH_ON"] or L["PROFIT_FRESH_OFF"])
 	f.cbOwned:SetChecked(filters.onlyOwned)
-	f.cbAlts:SetChecked(filters.includeAlts)
 	f.cbSrcTrainer:SetChecked(filters.includeTrainer)
 	f.cbSrcVendor:SetChecked(filters.includeVendor)
 	f.cbSrcOther:SetChecked(filters.includeOther)
@@ -1373,9 +1498,6 @@ function ProfitMod:OnLanguageChanged()
 	end
 	if ns.InvalidateProfitCache then
 		ns.InvalidateProfitCache()
-	end
-	if ns.SyncSnipeShoppingList then
-		ns:SyncSnipeShoppingList(true)
 	end
 	if ns.RefreshSnipeBar then
 		ns:RefreshSnipeBar()
