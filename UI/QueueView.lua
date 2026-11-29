@@ -434,9 +434,13 @@ function ns:RenderQueueOrShoppingRows()
 				local buyCount = (item.toBuy ~= nil) and item.toBuy or item.missing
 				row.title:SetText(string.format("%s%s|r |cffff6666x%d|r", hex or "|cffffffff", name, buyCount))
 
-				local altText = ""
-				if item.altTotal and item.altTotal > 0 and item.alts and item.alts[1] then
-					altText = string.format(L["SHOPPING_ALT_INFO"], item.altTotal, item.alts[1].name)
+				local extraText = ""
+				if item.inMail and item.inMail > 0 then
+					extraText = extraText .. string.format(L["SHOPPING_MAIL_INFO"], item.inMail)
+				end
+				local includeAlts = ns.db and ns.db.options and ns.db.options.profitIncludeAlts == true
+				if includeAlts and item.altTotal and item.altTotal > 0 and item.alts and item.alts[1] then
+					extraText = extraText .. string.format(L["SHOPPING_ALT_INFO"], item.altTotal, item.alts[1].name)
 				end
 				local srcLabel = (item.source == "vendor" and ("|cff40ff40" .. L["SOURCE_VENDOR"] .. "|r"))
 					or (item.source == "ah" and ("|cffffd100" .. L["SOURCE_AH"] .. "|r"))
@@ -447,7 +451,7 @@ function ns:RenderQueueOrShoppingRows()
 					item.need,
 					item.inBags,
 					item.inBank,
-					altText,
+					extraText,
 					srcLabel,
 					ns.FormatMoney(item.unitPrice)
 				))

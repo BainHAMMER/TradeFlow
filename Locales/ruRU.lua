@@ -301,6 +301,7 @@ ns.Locales.ru = {
 	["SHOPPING_ONLY_BANK"] = "Покупать ничего не нужно - недостающие реагенты лежат в вашем банке.",
 	["SHOPPING_ROW_DETAIL"] = "Нужно: %d (Сумки: %d | Банк: %d%s) | %s | %s/шт.",
 	["SHOPPING_ALT_INFO"] = " | Персонажи: %d [%s]",
+	["SHOPPING_MAIL_INFO"] = " | Почта: %d",
 	["SHOPPING_TOTAL"] = "Итого к покупке: %s",
 	["BTN_SYNC_ATR"] = "Список Auctionator",
 	["BTN_SEARCH_AH"] = "Найти на аукционе",

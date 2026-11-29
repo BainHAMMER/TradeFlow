@@ -336,6 +336,18 @@ local function GetOwnedBagAndBankCount(itemID)
 	return inBags + inBank
 end
 
+function ns:GetPendingMailCount(itemID)
+	if not itemID or itemID <= 0 then
+		return 0
+	end
+	local pending = EnsureQueuePendingDB()
+	local entry = pending[itemID]
+	if type(entry) == "table" then
+		return math.max(0, tonumber(entry.qty) or 0)
+	end
+	return 0
+end
+
 function ns:IsSnipeQueueCapEnabled()
 	return (self.db and self.db.options and self.db.options.snipeLimitByQueue == true)
 end
@@ -365,6 +377,9 @@ function ns:OnSnipeQueueAhPurchase(itemID, qty)
 	end
 	if self:IsSnipeQueueCapEnabled() then
 		self:RefreshSnipeUI()
+	end
+	if self.RefreshQueueAndShoppingView then
+		self:RefreshQueueAndShoppingView()
 	end
 end
 
@@ -579,14 +594,9 @@ local function ComputeIndirectRawNeed(shopping, pending, targetItemID)
 		visited[prodID] = nil
 	end
 	for _, sItem in ipairs(shopping or {}) do
-		local sToBuy = math.max(0, tonumber(sItem.toBuy) or 0)
-		if sItem.itemID and sItem.itemID ~= targetItemID and sToBuy > 0 then
-			local pEntry = pending[sItem.itemID]
-			local sPending = (type(pEntry) == "table" and tonumber(pEntry.qty)) or 0
-			local sRem = math.max(0, sToBuy - math.max(0, sPending))
-			if sRem > 0 then
-				Walk(sItem.itemID, sRem, {}, 0)
-			end
+		local sRem = math.max(0, tonumber(sItem.toBuy) or 0)
+		if sItem.itemID and sItem.itemID ~= targetItemID and sRem > 0 then
+			Walk(sItem.itemID, sRem, {}, 0)
 		end
 	end
 	return totalNeed
@@ -600,23 +610,29 @@ function ns:GetSnipeQueueRemaining(itemID)
 		return 0, 0, 0
 	end
 	local shopping = self.GetShoppingList and self:GetShoppingList() or {}
-	local directToBuy = 0
+	local directEntry = nil
 	for _, item in ipairs(shopping) do
 		if item.itemID == itemID then
-			directToBuy = math.max(0, tonumber(item.toBuy) or 0)
+			directEntry = item
 			break
 		end
 	end
 	local pending = EnsureQueuePendingDB()
-	local indirectNeed = ComputeIndirectRawNeed(shopping, pending, itemID)
-	local indirectToBuy = indirectNeed
-	if directToBuy == 0 and indirectNeed > 0 then
-		indirectToBuy = math.max(0, indirectNeed - GetOwnedBagAndBankCount(itemID))
-	end
-	local toBuy = directToBuy + indirectToBuy
 	local pendingQty = (type(pending[itemID]) == "table" and tonumber(pending[itemID].qty)) or 0
 	pendingQty = math.max(0, pendingQty)
-	return math.max(0, toBuy - pendingQty), toBuy, pendingQty
+	local indirectNeed = ComputeIndirectRawNeed(shopping, pending, itemID)
+	local rem, toBuy
+	if directEntry then
+		local directToBuy = math.max(0, tonumber(directEntry.toBuy) or 0)
+		local excessOwned = math.max(0, ((directEntry.inBank or 0) + (directEntry.inMail or 0)) - (directEntry.missing or 0))
+		rem = directToBuy + math.max(0, indirectNeed - excessOwned)
+		toBuy = rem + pendingQty
+	else
+		local owned = GetOwnedBagAndBankCount(itemID)
+		rem = math.max(0, indirectNeed - owned - pendingQty)
+		toBuy = math.max(0, indirectNeed - owned)
+	end
+	return rem, toBuy, pendingQty
 end
 
 function ns:GetSnipeTargets()
@@ -2644,15 +2660,25 @@ snipeEventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
 		return
 	end
 	if event == "BAG_UPDATE_DELAYED" or event == "BANKFRAME_OPENED" or event == "PLAYERBANKSLOTS_CHANGED" then
-		if ns:ReconcileSnipeQueuePending(false) and ns:IsSnipeQueueCapEnabled() then
-			ns:RefreshSnipeUI()
+		if ns:ReconcileSnipeQueuePending(false) then
+			if ns:IsSnipeQueueCapEnabled() then
+				ns:RefreshSnipeUI()
+			end
+			if ns.RefreshQueueAndShoppingView then
+				ns:RefreshQueueAndShoppingView()
+			end
 		end
 		return
 	end
 	if event == "MAIL_SHOW" or event == "MAIL_INBOX_UPDATE" then
 		if MailFrame and MailFrame:IsShown() then
-			if ReconcileSnipeQueuePendingWithInbox() and ns:IsSnipeQueueCapEnabled() then
-				ns:RefreshSnipeUI()
+			if ReconcileSnipeQueuePendingWithInbox() then
+				if ns:IsSnipeQueueCapEnabled() then
+					ns:RefreshSnipeUI()
+				end
+				if ns.RefreshQueueAndShoppingView then
+					ns:RefreshQueueAndShoppingView()
+				end
 			end
 		end
 		return

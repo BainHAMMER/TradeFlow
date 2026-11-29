@@ -657,11 +657,12 @@ function ns:GetShoppingList()
 		if missing > 0 then
 			local inBags = self:GetBagCount(itemID)
 			local inBank = self:GetBankCount(itemID)
+			local inMail = self.GetPendingMailCount and self:GetPendingMailCount(itemID) or 0
 			local altTotal, alts = self:GetAltCounts(itemID)
 			local isVendor = self:IsVendorItem(itemID)
 			local unitPrice = isVendor and self:GetVendorPrice(itemID) or self:GetAuctionPrice(itemID)
 			local source = isVendor and "vendor" or (unitPrice and "ah" or "unknown")
-			local toBuy = math.max(0, missing - inBank)
+			local toBuy = math.max(0, missing - inBank - inMail)
 			local cost = (unitPrice and toBuy > 0) and (unitPrice * toBuy) or nil
 			if cost then
 				totalCost = totalCost + cost
@@ -674,6 +675,7 @@ function ns:GetShoppingList()
 				toBuy = toBuy,
 				inBags = inBags,
 				inBank = inBank,
+				inMail = inMail,
 				altTotal = altTotal,
 				alts = alts,
 				source = source,

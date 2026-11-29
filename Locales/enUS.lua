@@ -301,6 +301,7 @@ ns.Locales.en = {
 	["SHOPPING_ONLY_BANK"] = "Nothing to buy - all missing reagents are in your bank.",
 	["SHOPPING_ROW_DETAIL"] = "Need: %d (Bags: %d | Bank: %d%s) | %s | %s/ea",
 	["SHOPPING_ALT_INFO"] = " | Alts: %d [%s]",
+	["SHOPPING_MAIL_INFO"] = " | Mail: %d",
 	["SHOPPING_TOTAL"] = "Est. total: %s",
 	["BTN_SYNC_ATR"] = "Sync Auctionator List",
 	["BTN_SEARCH_AH"] = "Search AH",
