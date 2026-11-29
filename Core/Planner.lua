@@ -972,17 +972,27 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 				local haveBase = finalPool[b.itemID]
 				local takeBase = math.min(haveBase, rem)
 				finalPool[b.itemID] = haveBase - takeBase
-				stepBuyCost = stepBuyCost + takeBase * (b.unitPrice or 0)
 				local toBuy = rem - takeBase
-				if checkAhStock and b.source == "ah" and toBuy > 0 and self.EvalAuctionBuyCost then
-					local lineCost, shortage = self:EvalAuctionBuyCost(b.itemID, finalAhBought[b.itemID] or 0, toBuy, b.unitPrice)
-					stepBuyCost = stepBuyCost + lineCost
-					finalAhBought[b.itemID] = (finalAhBought[b.itemID] or 0) + toBuy
-					if shortage > 0 then
-						st.lowStock = true
+				if isSelfMode then
+					-- В режиме «Самообеспечение» считаем только реальные траты золота (торговец, тренер,
+					-- и крайний фолбэк с АХ); уже имеющиеся и добываемые своими профами материалы = 0
+					if toBuy > 0 then
+						if (self.IsVendorItem and self:IsVendorItem(b.itemID)) or not IsSelfGatherable(b.itemID) then
+							stepBuyCost = stepBuyCost + toBuy * (b.unitPrice or 0)
+						end
 					end
 				else
-					stepBuyCost = stepBuyCost + toBuy * (b.unitPrice or 0)
+					stepBuyCost = stepBuyCost + takeBase * (b.unitPrice or 0)
+					if checkAhStock and b.source == "ah" and toBuy > 0 and self.EvalAuctionBuyCost then
+						local lineCost, shortage = self:EvalAuctionBuyCost(b.itemID, finalAhBought[b.itemID] or 0, toBuy, b.unitPrice)
+						stepBuyCost = stepBuyCost + lineCost
+						finalAhBought[b.itemID] = (finalAhBought[b.itemID] or 0) + toBuy
+						if shortage > 0 then
+							st.lowStock = true
+						end
+					else
+						stepBuyCost = stepBuyCost + toBuy * (b.unitPrice or 0)
+					end
 				end
 			end
 			st._stepBuyCost = stepBuyCost
