@@ -373,6 +373,7 @@ function ns:OnSnipeQueueAhPurchase(itemID, qty)
 			ts = now,
 		}
 	end
+	self.snipePendingRev = (self.snipePendingRev or 0) + 1
 	if self:IsSnipeQueueCapEnabled() then
 		self:RefreshSnipeUI()
 	end
@@ -410,6 +411,9 @@ function ns:ReconcileSnipeQueuePending(rescanBags)
 				changed = true
 			end
 		end
+	end
+	if changed then
+		self.snipePendingRev = (self.snipePendingRev or 0) + 1
 	end
 	return changed
 end
@@ -464,6 +468,9 @@ local function ReconcileSnipeQueuePendingWithInbox()
 				pending[itemID] = nil
 			end
 		end
+	end
+	if changed then
+		ns.snipePendingRev = (ns.snipePendingRev or 0) + 1
 	end
 	return changed
 end
@@ -562,6 +569,8 @@ local function ComputeIndirectRawNeed(shopping, pending, targetItemID)
 	return totalNeed
 end
 
+local snipeQueueRemCache = nil
+
 function ns:GetSnipeQueueRemaining(itemID)
 	if not self:IsSnipeQueueCapEnabled() then
 		return nil, 0, 0
@@ -569,14 +578,40 @@ function ns:GetSnipeQueueRemaining(itemID)
 	if not itemID or itemID <= 0 then
 		return 0, 0, 0
 	end
-	local shopping = self.GetShoppingList and self:GetShoppingList() or {}
-	local directEntry = nil
-	for _, item in ipairs(shopping) do
-		if item.itemID == itemID then
-			directEntry = item
-			break
+	local invRev = self.invRev or 0
+	local queueRev = self.queueRev or 0
+	local priceRev = self.priceRev or 0
+	local pendRev = self.snipePendingRev or 0
+	if not snipeQueueRemCache
+		or snipeQueueRemCache.invRev ~= invRev
+		or snipeQueueRemCache.queueRev ~= queueRev
+		or snipeQueueRemCache.priceRev ~= priceRev
+		or snipeQueueRemCache.pendRev ~= pendRev
+	then
+		local shopping = self.GetShoppingList and self:GetShoppingList() or {}
+		local directByItem = {}
+		for _, item in ipairs(shopping) do
+			if item.itemID then
+				directByItem[item.itemID] = item
+			end
 		end
+		snipeQueueRemCache = {
+			invRev = invRev,
+			queueRev = queueRev,
+			priceRev = priceRev,
+			pendRev = pendRev,
+			shopping = shopping,
+			directByItem = directByItem,
+			byItem = {},
+		}
 	end
+	local cached = snipeQueueRemCache.byItem[itemID]
+	if cached then
+		return cached[1], cached[2], cached[3]
+	end
+
+	local shopping = snipeQueueRemCache.shopping
+	local directEntry = snipeQueueRemCache.directByItem[itemID]
 	local pending = EnsureQueuePendingDB()
 	local pendingQty = (type(pending[itemID]) == "table" and tonumber(pending[itemID].qty)) or 0
 	pendingQty = math.max(0, pendingQty)
@@ -592,6 +627,7 @@ function ns:GetSnipeQueueRemaining(itemID)
 		rem = math.max(0, indirectNeed - owned - pendingQty)
 		toBuy = math.max(0, indirectNeed - owned)
 	end
+	snipeQueueRemCache.byItem[itemID] = { rem, toBuy, pendingQty }
 	return rem, toBuy, pendingQty
 end
 

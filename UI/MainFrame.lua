@@ -379,21 +379,18 @@ function ns:BuildFilteredRecipeList()
 		local isPinned = (pinned ~= nil and pinned == recipeID and sel == recipeID)
 		local unlearnedRelevant = showUnlearned and not learned and ((metrics.reqSkill or 1) <= curSkill + 40)
 		if learned or unlearnedRelevant or isPinned then
-			local direct, withCraft, withVendor, _, withBank = self:GetRecipeCraftCounts(recipeID)
-			local canCraft = (direct > 0 or withCraft > 0 or withVendor > 0 or (withBank or 0) > 0)
 			local givesSkill = (metrics.chance and metrics.chance > 0)
+			local name, icon, outItemID
 
 			local passFilter = true
 			if not isPinned then
-				if onlyCraftable and not canCraft then
-					passFilter = false
-				end
 				if onlySkillUp and not givesSkill then
 					passFilter = false
 				end
 
 				if passFilter and search ~= "" then
-					local rName = self:GetRecipeDisplay(recipeID):lower()
+					name, icon, outItemID = self:GetRecipeDisplay(recipeID)
+					local rName = name:lower()
 					local matched = rName:find(search, 1, true) ~= nil
 					if not matched then
 						local rec = self:GetRecipeRecord(recipeID)
@@ -409,8 +406,19 @@ function ns:BuildFilteredRecipeList()
 				end
 			end
 
+			local direct, withCraft, withVendor, withBank, canCraft = 0, 0, 0, 0, false
 			if passFilter then
-				local name, icon, outItemID = self:GetRecipeDisplay(recipeID)
+				direct, withCraft, withVendor, _, withBank = self:GetRecipeCraftCounts(recipeID)
+				canCraft = (direct > 0 or withCraft > 0 or withVendor > 0 or (withBank or 0) > 0)
+				if not isPinned and onlyCraftable and not canCraft then
+					passFilter = false
+				end
+			end
+
+			if passFilter then
+				if not name then
+					name, icon, outItemID = self:GetRecipeDisplay(recipeID)
+				end
 				local live = self.liveRecipes and self.liveRecipes[recipeID]
 				local isFav = self.IsRecipeFavorite and self:IsRecipeFavorite(recipeID) or false
 				local remCount = nil
@@ -818,15 +826,43 @@ function ns:CreateMainFrame()
 	searchBox:SetSize(250, 20)
 	searchBox:SetPoint("TOPLEFT", 14, -10)
 	searchBox:SetAutoFocus(false)
+	searchBox.placeholder = searchBox:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	searchBox.placeholder:SetPoint("LEFT", 4, 0)
+	searchBox.placeholder:SetText(L["SEARCH_PLACEHOLDER"])
+
+	local clearSearch = CreateFrame("Button", nil, leftPane, "UIPanelButtonTemplate")
+	clearSearch:SetSize(22, 20)
+	clearSearch:SetPoint("LEFT", searchBox, "RIGHT", 4, 0)
+	clearSearch:SetText("X")
+
+	local searchDebounceGen = 0
+	local function SyncSearchChrome()
+		local hasText = (searchBox:GetText() or "") ~= ""
+		searchBox.placeholder:SetShown(not hasText)
+		clearSearch:SetShown(hasText)
+	end
+
 	searchBox:SetText(self.searchQuery or "")
+	SyncSearchChrome()
 	searchBox:SetScript("OnTextChanged", function(self, userInput)
+		SyncSearchChrome()
 		if userInput then
 			ns.searchQuery = self:GetText()
 			if ns.pinnedRecipeBySkill and ns.currentSkillLine then
 				ns.pinnedRecipeBySkill[ns.currentSkillLine] = nil
 			end
 			f.recipeOffset = 0
-			ns:RefreshRecipeList()
+			searchDebounceGen = searchDebounceGen + 1
+			local gen = searchDebounceGen
+			if C_Timer and C_Timer.After then
+				C_Timer.After(0.10, function()
+					if gen == searchDebounceGen then
+						ns:RefreshRecipeList(true)
+					end
+				end)
+			else
+				ns:RefreshRecipeList(true)
+			end
 		end
 	end)
 	searchBox:SetScript("OnEscapePressed", function(self)
@@ -837,19 +873,17 @@ function ns:CreateMainFrame()
 	end)
 	f.searchBox = searchBox
 
-	local clearSearch = CreateFrame("Button", nil, leftPane, "UIPanelButtonTemplate")
-	clearSearch:SetSize(22, 20)
-	clearSearch:SetPoint("LEFT", searchBox, "RIGHT", 4, 0)
-	clearSearch:SetText("X")
 	clearSearch:SetScript("OnClick", function()
+		searchDebounceGen = searchDebounceGen + 1
 		ns.searchQuery = ""
 		searchBox:SetText("")
 		searchBox:ClearFocus()
+		SyncSearchChrome()
 		if ns.pinnedRecipeBySkill and ns.currentSkillLine then
 			ns.pinnedRecipeBySkill[ns.currentSkillLine] = nil
 		end
 		f.recipeOffset = 0
-		ns:RefreshRecipeList()
+		ns:RefreshRecipeList(true)
 	end)
 
 	local sortBtn = CreateFrame("Button", nil, leftPane, "UIPanelButtonTemplate")
@@ -938,7 +972,7 @@ function ns:CreateMainFrame()
 					ns.pinnedRecipeBySkill[ns.currentSkillLine] = nil
 				end
 				f.recipeOffset = 0
-				ns:RefreshRecipeList()
+				ns:RefreshRecipeList(true)
 			end,
 		})
 		cb:SetPoint("TOPLEFT", xOff, -34)
@@ -2128,7 +2162,7 @@ function ns:RenderRecipeListRows()
 	end
 end
 
-function ns:RefreshRecipeList()
+function ns:RefreshRecipeList(fromLeftFilter)
 	local f = self.mainFrame
 	if not f or not f:IsShown() then
 		return
@@ -2137,14 +2171,15 @@ function ns:RefreshRecipeList()
 	f.cbSkillUp:SetChecked(self.db.options.filterSkillUp == true)
 	f.cbUnlearned:SetChecked(self.db.options.showUnlearned == true)
 
+	local sl = self.currentSkillLine
+	local prevSel = sl and self.selectedRecipeBySkill[sl]
 	local list = self:BuildFilteredRecipeList()
+	local newSel = sl and self.selectedRecipeBySkill[sl]
 	local maxOff = math.max(0, #list - RECIPE_VISIBLE_ROWS)
 	if self.scrollToSelectedRecipe then
-		local sl = self.currentSkillLine
-		local sel = sl and self.selectedRecipeBySkill[sl]
-		if sel then
+		if newSel then
 			for idx, e in ipairs(list) do
-				if e.recipeID == sel then
+				if e.recipeID == newSel then
 					if idx <= f.recipeOffset or idx > f.recipeOffset + RECIPE_VISIBLE_ROWS then
 						f.recipeOffset = math.max(0, math.min(maxOff, idx - math.floor(RECIPE_VISIBLE_ROWS / 2)))
 					end
@@ -2157,6 +2192,12 @@ function ns:RefreshRecipeList()
 		f.recipeOffset = maxOff
 	end
 	self:RenderRecipeListRows()
+	if fromLeftFilter then
+		if newSel ~= prevSel then
+			self:RefreshDetailsView()
+		end
+		return
+	end
 	self:RefreshDetailsView()
 	if f.topTab == "planner" then
 		self:RefreshRouteView()
@@ -2355,18 +2396,27 @@ function ns:TickCooldownDisplays()
 	local qv = self.queueView
 	if qv and qv:IsVisible() and qv.activeMode == "queue" and self.GetQueue then
 		local parts = {}
+		local activeCount = 0
 		for i, step in ipairs(self:GetQueue()) do
 			local cd = self.GetRecipeCooldownRemaining and self:GetRecipeCooldownRemaining(step.recipeID) or 0
 			if cd > 0 then
-				parts[#parts + 1] = i .. ":" .. tostring(step.recipeID) .. ":" .. ns.FormatCooldown(cd)
+				activeCount = activeCount + 1
+				parts[activeCount] = i .. ":" .. tostring(step.recipeID) .. ":" .. ns.FormatCooldown(cd)
 			end
 		end
-		local sig = table.concat(parts, "|")
+		local sig = activeCount > 0 and table.concat(parts, "|") or ""
 		if qv._lastCdSig ~= nil and sig ~= qv._lastCdSig then
+			local prevCount = qv._lastCdCount or 0
 			qv._lastCdSig = sig
-			self:RefreshQueueAndShoppingView()
+			qv._lastCdCount = activeCount
+			if activeCount < prevCount then
+				self:RefreshQueueAndShoppingView()
+			elseif self.RenderQueueOrShoppingRows then
+				self:RenderQueueOrShoppingRows()
+			end
 		else
 			qv._lastCdSig = sig
+			qv._lastCdCount = activeCount
 		end
 	end
 end

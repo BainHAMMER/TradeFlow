@@ -608,10 +608,27 @@ end
 
 -- Расчёт списка покупок (Shopping List) для всей очереди:
 -- Учитывает промежуточные выходы более ранних шагов очереди!
+local shoppingListCache = nil
+
 function ns:GetShoppingList()
 	local queue = self:GetQueue()
 	if #queue == 0 then
+		shoppingListCache = nil
 		return {}, 0
+	end
+
+	local invRev = self.invRev or 0
+	local queueRev = self.queueRev or 0
+	local priceRev = self.priceRev or 0
+	local pendRev = self.snipePendingRev or 0
+	if shoppingListCache
+		and shoppingListCache.invRev == invRev
+		and shoppingListCache.queueRev == queueRev
+		and shoppingListCache.priceRev == priceRev
+		and shoppingListCache.pendRev == pendRev
+		and shoppingListCache.qLen == #queue
+	then
+		return shoppingListCache.list, shoppingListCache.totalCost
 	end
 
 	local virtualPool = {}
@@ -694,6 +711,15 @@ function ns:GetShoppingList()
 		return a.itemID < b.itemID
 	end)
 
+	shoppingListCache = {
+		invRev = invRev,
+		queueRev = queueRev,
+		priceRev = priceRev,
+		pendRev = pendRev,
+		qLen = #queue,
+		list = list,
+		totalCost = totalCost,
+	}
 	return list, totalCost
 end
 

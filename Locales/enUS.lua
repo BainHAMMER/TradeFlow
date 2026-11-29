@@ -385,5 +385,6 @@ ns.Locales.en = {
 	["ENCHANT_TARGET_NONE"] = "Target: none found (drag item here)",
 	["ENCHANT_TARGET_HINT"] = "Space - confirm enchant replace",
 	["ENCHANT_TARGET_TIP"] = "Drag an item from bags or gear here to target it.\nRight-click: reset to auto-detect.\nPress Space when the Replace Enchant prompt appears.",
+	["SEARCH_PLACEHOLDER"] = "Search recipe or reagent...",
 }
 

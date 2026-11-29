@@ -339,20 +339,23 @@ function ns:RenderQueueOrShoppingRows()
 
 			if step then
 				row:Show()
-				row.upBtn:Show()
-				row.downBtn:Show()
-				row.delBtn:Show()
-				row.rightText:ClearAllPoints()
-				row.rightText:SetPoint("TOPRIGHT", row.upBtn, "TOPLEFT", -6, 1)
-				row.timeText:ClearAllPoints()
-				row.timeText:SetPoint("BOTTOMRIGHT", row.upBtn, "BOTTOMLEFT", -6, -1)
-				row.timeText:Show()
-				row.title:ClearAllPoints()
-				row.title:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 6, -1)
-				row.title:SetPoint("RIGHT", row.rightText, "LEFT", -6, 0)
-				row.sub:ClearAllPoints()
-				row.sub:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 6, 1)
-				row.sub:SetPoint("RIGHT", row.timeText, "LEFT", -6, 0)
+				if row._layoutMode ~= "queue" then
+					row._layoutMode = "queue"
+					row.upBtn:Show()
+					row.downBtn:Show()
+					row.delBtn:Show()
+					row.rightText:ClearAllPoints()
+					row.rightText:SetPoint("TOPRIGHT", row.upBtn, "TOPLEFT", -6, 1)
+					row.timeText:ClearAllPoints()
+					row.timeText:SetPoint("BOTTOMRIGHT", row.upBtn, "BOTTOMLEFT", -6, -1)
+					row.timeText:Show()
+					row.title:ClearAllPoints()
+					row.title:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 6, -1)
+					row.title:SetPoint("RIGHT", row.rightText, "LEFT", -6, 0)
+					row.sub:ClearAllPoints()
+					row.sub:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 6, 1)
+					row.sub:SetPoint("RIGHT", row.timeText, "LEFT", -6, 0)
+				end
 
 				local name, icon, outItemID, _, _, hex = self:GetRecipeDisplay(step.recipeID)
 				row.itemID = outItemID
@@ -407,19 +410,22 @@ function ns:RenderQueueOrShoppingRows()
 
 			if item then
 				row:Show()
-				row.upBtn:Hide()
-				row.downBtn:Hide()
-				row.delBtn:Hide()
-				row.timeText:SetText("")
-				row.timeText:Hide()
-				row.rightText:ClearAllPoints()
-				row.rightText:SetPoint("RIGHT", -8, 0)
-				row.title:ClearAllPoints()
-				row.title:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 6, -1)
-				row.title:SetPoint("RIGHT", row.rightText, "LEFT", -6, 0)
-				row.sub:ClearAllPoints()
-				row.sub:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 6, 1)
-				row.sub:SetPoint("RIGHT", row.rightText, "LEFT", -6, 0)
+				if row._layoutMode ~= "shopping" then
+					row._layoutMode = "shopping"
+					row.upBtn:Hide()
+					row.downBtn:Hide()
+					row.delBtn:Hide()
+					row.timeText:SetText("")
+					row.timeText:Hide()
+					row.rightText:ClearAllPoints()
+					row.rightText:SetPoint("RIGHT", -8, 0)
+					row.title:ClearAllPoints()
+					row.title:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 6, -1)
+					row.title:SetPoint("RIGHT", row.rightText, "LEFT", -6, 0)
+					row.sub:ClearAllPoints()
+					row.sub:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 6, 1)
+					row.sub:SetPoint("RIGHT", row.rightText, "LEFT", -6, 0)
+				end
 
 				-- Отображение реального предмета из клиента по его itemID
 				local name, icon, _, _, _, hex = self:GetItemDisplay(item.itemID)
