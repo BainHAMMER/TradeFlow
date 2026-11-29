@@ -620,6 +620,9 @@ function ns:CreateMainFrame()
 		if ns.HideSniperSettingsFrame then
 			ns:HideSniperSettingsFrame("tab")
 		end
+		if ns.HidePriceChart then
+			ns:HidePriceChart()
+		end
 		if ns.ClearReplaceEnchantSpace then
 			ns.ClearReplaceEnchantSpace()
 		end

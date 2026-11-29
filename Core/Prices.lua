@@ -883,7 +883,7 @@ function ns:GetItemPriceAnalysis(itemID, craftCost)
 		local p = pt.minPrice or 0
 		sumP = sumP + p
 		if not minP or p < minP then minP = p end
-		if not maxP or (pt.maxPrice or p) > maxP then maxP = pt.maxPrice or p end
+		if not maxP or p > maxP then maxP = p end
 		local wd = pt.wday
 		if wd ~= nil then
 			wdaySum[wd] = (wdaySum[wd] or 0) + p

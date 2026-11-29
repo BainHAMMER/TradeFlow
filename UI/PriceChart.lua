@@ -259,6 +259,8 @@ local function RenderChart(itemID, craftCost)
 	local name, icon, _, _, _, hex = ns:GetItemDisplay(itemID)
 	f.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
 	f.title:SetText(string.format("%s%s|r", hex or "|cffffffff", name or ("#" .. tostring(itemID))))
+	f.emptyText:SetText(L["CHART_NO_DATA"])
+	f.recHint:SetText(L["CHART_LEGEND"])
 
 	local analysis = ns.GetItemPriceAnalysis and ns:GetItemPriceAnalysis(itemID, craftCost) or nil
 	local pts = (analysis and analysis.points) or {}
