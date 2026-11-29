@@ -393,5 +393,7 @@ ns.Locales.en = {
 	["PROF_773"] = "Inscription",
 	["PROF_776"] = "Runeforging",
 	["PROF_40"]  = "Poisons",
+	["VENDOR_NOT_ENOUGH_GOLD"] = "|cffff5555Not enough gold for vendor purchase:|r need %s (have %s).",
+	["TRAINER_NOT_ENOUGH_GOLD"] = "|cffff5555Not enough gold for trainer learning:|r need %s (have %s).",
 }
 

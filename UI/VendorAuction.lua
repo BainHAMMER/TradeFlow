@@ -367,6 +367,7 @@ function ns:BuyVendorShoppingList(onlyItemID)
 	end
 	local attempted = {}
 	local attemptedByItem = {}
+	local totalCost = 0
 	local maxStackFn = GetMerchantItemMaxStack
 	for _, m in ipairs(matches) do
 		if not onlyItemID or m.itemID == onlyItemID then
@@ -381,9 +382,15 @@ function ns:BuyVendorShoppingList(onlyItemID)
 				attempted[#attempted + 1] = entry
 			end
 			entry.units = entry.units + m.batches * m.stackSize
+			totalCost = totalCost + (m.cost or 0)
 		end
 	end
 	if #attempted == 0 then
+		return
+	end
+	local curMoney = (GetMoney and GetMoney()) or 0
+	if totalCost > 0 and curMoney < totalCost then
+		self:Print(string.format(L["VENDOR_NOT_ENOUGH_GOLD"], ns.FormatMoney(totalCost), ns.FormatMoney(curMoney)))
 		return
 	end
 	vendorBuyToken = vendorBuyToken + 1
@@ -1146,15 +1153,26 @@ function ns:LearnQueuedTrainerRecipes()
 	if trainerLearnInFlight then
 		return
 	end
-	local matches = CollectTrainerMatches()
+	local matches, totalCopper = CollectTrainerMatches()
 	if #matches == 0 or not BuyTrainerService then
+		return
+	end
+	local beforeMoney = (GetMoney and GetMoney()) or 0
+	local minCost = nil
+	for _, m in ipairs(matches) do
+		local c = m.cost or 0
+		if not minCost or c < minCost then
+			minCost = c
+		end
+	end
+	if (minCost or 0) > 0 and beforeMoney < minCost then
+		self:Print(string.format(L["TRAINER_NOT_ENOUGH_GOLD"], ns.FormatMoney(totalCopper), ns.FormatMoney(beforeMoney)))
 		return
 	end
 	trainerLearnInFlight = true
 	if trainerBar and trainerBar.btn then
 		trainerBar.btn:SetEnabled(false)
 	end
-	local beforeMoney = (GetMoney and GetMoney()) or 0
 	local attempted = {}
 	-- Покупаем с конца списка, чтобы скрытие выученных строк не сдвигало индексы оставшихся
 	for i = #matches, 1, -1 do
