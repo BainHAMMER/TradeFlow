@@ -607,9 +607,14 @@ function ProfitMod:CreateView(parent)
 	logPendingPostedText:SetWordWrap(false)
 	f.logPendingPostedText = logPendingPostedText
 
+	local logPendingTransitText = pendingRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	logPendingTransitText:SetPoint("CENTER", 0, 0)
+	logPendingTransitText:SetJustifyH("CENTER")
+	logPendingTransitText:SetWordWrap(false)
+	f.logPendingTransitText = logPendingTransitText
+
 	local logPendingSoldText = pendingRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	logPendingSoldText:SetPoint("RIGHT", -2, 0)
-	logPendingSoldText:SetPoint("LEFT", logPendingPostedText, "RIGHT", 8, 0)
 	logPendingSoldText:SetJustifyH("RIGHT")
 	logPendingSoldText:SetWordWrap(false)
 	f.logPendingSoldText = logPendingSoldText
@@ -1321,8 +1326,11 @@ function ProfitMod:OnRefresh()
 		if f.logPendingPostedText then
 			f.logPendingPostedText:SetText(string.format(L["PROFIT_PENDING_POSTED_FMT"], ns.FormatMoney(pending.activeNet or 0), pending.activeCount or 0))
 		end
+		if f.logPendingTransitText then
+			f.logPendingTransitText:SetText(string.format(L["PROFIT_PENDING_TRANSIT_FMT"], ns.FormatMoney(pending.ahSoldNet or 0), pending.ahSoldCount or 0))
+		end
 		if f.logPendingSoldText then
-			f.logPendingSoldText:SetText(string.format(L["PROFIT_PENDING_SOLD_FMT"], ns.FormatMoney(pending.soldNet or 0), pending.soldCount or 0))
+			f.logPendingSoldText:SetText(string.format(L["PROFIT_PENDING_SOLD_FMT"], ns.FormatMoney(pending.mailSoldNet or 0), pending.mailSoldCount or 0))
 		end
 		f.entries = summary.entries or {}
 		local maxOff = math.max(0, #f.entries - VISIBLE_ROWS)
