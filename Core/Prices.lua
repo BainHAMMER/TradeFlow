@@ -807,14 +807,13 @@ function ns:GetItemPriceHistory(itemID, maxDays)
 	local rec = GetAuctionatorRawRecord(itemID)
 	local byDay = {}
 	if type(rec) == "table" and type(rec.h) == "table" then
-		for rawDay, rawPrice in pairs(rec.h) do
+		for rawDay, rawHigh in pairs(rec.h) do
 			local dNum = tonumber(rawDay)
-			local minP = tonumber(rawPrice)
-			if dNum and minP and minP > 0 then
-				local maxP = (type(rec.l) == "table" and tonumber(rec.l[rawDay] or rec.l[dNum])) or minP
-				if maxP < minP then
-					maxP = minP
-				end
+			local highP = tonumber(rawHigh)
+			if dNum and highP and highP > 0 then
+				local lowP = (type(rec.l) == "table" and tonumber(rec.l[rawDay] or rec.l[dNum])) or nil
+				local minP = (lowP and lowP > 0 and lowP < highP) and lowP or highP
+				local maxP = (lowP and lowP > highP) and lowP or highP
 				local vol = (type(rec.a) == "table" and tonumber(rec.a[rawDay] or rec.a[dNum])) or 0
 				local ts = day0 + dNum * 86400 + 43200 -- полдень, чтобы не плыл день недели по TZ
 				byDay[dNum] = {

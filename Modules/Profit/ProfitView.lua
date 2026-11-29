@@ -570,7 +570,7 @@ function ProfitMod:CreateView(parent)
 
 	local logSummaryText = logTop:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	logSummaryText:SetPoint("LEFT", periodBtn, "RIGHT", 6, 0)
-	logSummaryText:SetPoint("RIGHT", -2, 0)
+	logSummaryText:SetPoint("RIGHT", logTop, "TOPRIGHT", -2, -11)
 	logSummaryText:SetJustifyH("RIGHT")
 	logSummaryText:SetWordWrap(false)
 	if logSummaryText.SetMaxLines then

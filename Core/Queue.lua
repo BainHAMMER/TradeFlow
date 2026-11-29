@@ -792,8 +792,11 @@ function ns:ReconcileQueueSubcrafts()
 	if not (self.db and self.db.options and self.db.options.autoSubcrafts ~= false) then
 		return false
 	end
-	if UnitCastingInfo and UnitCastingInfo("player") then
-		return false
+	if UnitCastingInfo then
+		local castName = UnitCastingInfo("player")
+		if (issecretvalue and issecretvalue(castName)) or castName then
+			return false
+		end
 	end
 	local queue = self:GetQueue()
 	if #queue == 0 then
