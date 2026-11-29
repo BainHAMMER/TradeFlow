@@ -7,6 +7,9 @@ local L = ns.L
 ns.activeCastRecipeID = nil
 ns.queueRev = 1
 
+local suppressedSubcrafts = {}
+local reconcilingSubcrafts = false
+
 local remPoolCache = {
 	invRev = -1,
 	queueRev = -1,
@@ -532,9 +535,6 @@ local function PromoteOrphanSubcrafts(queue)
 		end
 	end
 end
-
-local suppressedSubcrafts = {}
-local reconcilingSubcrafts = false
 
 function ns:QueueRemoveIndex(index)
 	local queue = self:GetQueue()
