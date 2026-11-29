@@ -359,7 +359,7 @@ function ns:BuildFilteredRecipeList()
 	local prof = self.playerProfessions[sl]
 	local curSkill = (prof and prof.rank) or 1
 	local opts = (self.db and self.db.options) or {}
-	local search = strtrim((self.searchQuery or "")):lower()
+	local search = ns.Utf8Lower(strtrim((self.searchQuery or "")))
 	local onlyCraftable = opts.filterCraftable == true
 	local onlySkillUp = opts.filterSkillUp == true
 	local showUnlearned = opts.showUnlearned == true
@@ -390,12 +390,12 @@ function ns:BuildFilteredRecipeList()
 
 				if passFilter and search ~= "" then
 					name, icon, outItemID = self:GetRecipeDisplay(recipeID)
-					local rName = name:lower()
+					local rName = ns.Utf8Lower(name)
 					local matched = rName:find(search, 1, true) ~= nil
 					if not matched then
 						local rec = self:GetRecipeRecord(recipeID)
 						for _, rg in ipairs((rec and rec.reagents) or {}) do
-							local iName = self:GetItemDisplay(rg.itemID):lower()
+							local iName = ns.Utf8Lower(self:GetItemDisplay(rg.itemID))
 							if iName:find(search, 1, true) then
 								matched = true
 								break

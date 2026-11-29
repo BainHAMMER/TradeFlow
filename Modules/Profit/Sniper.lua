@@ -929,7 +929,7 @@ function ns:ResolveItemIDFromInput(input)
 	end
 
 	-- Поиск по известным TradeFlow предметам (сумки, банк, рецепты, распыл, текущие цели снайпа)
-	local qLow = s:lower()
+	local qLow = ns.Utf8Lower(s)
 	local checked = {}
 	local subMatchID, subMatchLen = nil, math.huge
 	local function CheckItem(id)
@@ -940,10 +940,11 @@ function ns:ResolveItemIDFromInput(input)
 		local itemName = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
 			or (C_Item and C_Item.GetItemInfo and C_Item.GetItemInfo(id))
 		if type(itemName) == "string" and itemName ~= "" then
-			if itemName == s or itemName:lower() == qLow then
+			local itemLow = ns.Utf8Lower(itemName)
+			if itemName == s or itemLow == qLow then
 				return id
 			end
-			if itemName:lower():find(qLow, 1, true) and #itemName < subMatchLen then
+			if itemLow:find(qLow, 1, true) and #itemName < subMatchLen then
 				subMatchID = id
 				subMatchLen = #itemName
 			end

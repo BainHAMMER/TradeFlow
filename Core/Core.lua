@@ -202,6 +202,22 @@ local function SafeString(v)
 end
 ns.SafeString = SafeString
 
+-- Регистронезависимое приведение UTF-8 (ASCII + кириллица А-Я, Ё) к нижнему регистру для поиска
+local UTF8_CYR_LOWER = { ["\208\129"] = "\209\145" }
+for b = 144, 159 do
+	UTF8_CYR_LOWER["\208" .. string.char(b)] = "\208" .. string.char(b + 32)
+end
+for b = 160, 175 do
+	UTF8_CYR_LOWER["\208" .. string.char(b)] = "\209" .. string.char(b - 32)
+end
+
+function ns.Utf8Lower(str)
+	if type(str) ~= "string" or str == "" then
+		return ""
+	end
+	return (str:lower():gsub("\208[\129\144-\175]", UTF8_CYR_LOWER))
+end
+
 -- Общие проверки API и слотов торговца
 function ns.IsAuctionHouseOpen()
 	return (AuctionHouseFrame and AuctionHouseFrame:IsShown())
