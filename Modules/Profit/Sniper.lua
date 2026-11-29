@@ -1068,6 +1068,10 @@ function ns:GetRecipeSnipePreview(recipeID, discountRatio, craftPlan)
 					else
 						AddRawReagents(b.itemID, math.max(1, math.floor(ahP * ratio + 0.5)))
 					end
+				elseif b.source ~= "vendor" then
+					local liveP = self.GetSnipeLiveMarketPrice and self:GetSnipeLiveMarketPrice(b.itemID)
+					local effMax = (liveP and liveP > 0) and AddAhReagent(b.itemID, liveP) or nil
+					AddRawReagents(b.itemID, effMax)
 				end
 			end
 		end
@@ -1104,10 +1108,25 @@ function ns:ImportShoppingToSnipe(discountRatio)
 	local added = 0
 	for _, item in ipairs(shopping) do
 		local buyQty = (item.toBuy ~= nil) and item.toBuy or item.missing
-		if item.itemID and item.source == "ah" and (buyQty or 0) > 0 and item.unitPrice and item.unitPrice > 0 then
-			local parentMax = targets[item.itemID] and targets[item.itemID].maxPrice
-				or math.max(1, math.floor(item.unitPrice * ratio + 0.5))
-			if not targets[item.itemID] then
+		if item.itemID and item.source ~= "vendor" and (buyQty or 0) > 0 then
+			local unitP = (item.unitPrice and item.unitPrice > 0 and item.unitPrice)
+				or (self.GetSnipeLiveMarketPrice and self:GetSnipeLiveMarketPrice(item.itemID))
+				or nil
+			local parentMax = targets[item.itemID] and targets[item.itemID].maxPrice or nil
+			if not parentMax and unitP and unitP > 0 then
+				parentMax = math.max(1, math.floor(unitP * ratio + 0.5))
+			end
+			if not parentMax and self.FindBestLearnedProducer and self.GetRecipeEconomy then
+				local prodID, rec = self:FindBestLearnedProducer(item.itemID, {})
+				if prodID and rec then
+					local craftCost = self:GetRecipeEconomy(prodID)
+					if craftCost and craftCost > 0 then
+						local numMade = math.max(1, rec.numMade or 1)
+						parentMax = math.max(1, math.floor((craftCost / numMade) * ratio + 0.5))
+					end
+				end
+			end
+			if parentMax and parentMax > 0 and not targets[item.itemID] then
 				if self:AddSnipeTarget(item.itemID, parentMax, nil, true) then
 					added = added + 1
 				end
