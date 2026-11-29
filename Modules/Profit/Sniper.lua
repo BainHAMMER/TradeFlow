@@ -596,13 +596,26 @@ function ns:GetSnipeQueueRemaining(itemID)
 			end
 		end
 		local subcraftOutByItem = {}
+		local queueConsumerNeedByItem = {}
+		local nonSubProdByItem = {}
 		if self.GetQueue and self.GetRecipeRecord then
 			for _, cmd in ipairs(self:GetQueue()) do
-				if cmd.isSubcraft and cmd.recipeID and (cmd.count or 0) > 0 then
+				if cmd.recipeID and (cmd.count or 0) > 0 then
 					local rec = self:GetRecipeRecord(cmd.recipeID)
-					if rec and rec.outputItemID and rec.outputItemID > 0 then
-						local outQty = cmd.count * math.max(1, rec.numMade or 1)
-						subcraftOutByItem[rec.outputItemID] = (subcraftOutByItem[rec.outputItemID] or 0) + outQty
+					if rec then
+						for _, rg in ipairs(rec.reagents or {}) do
+							if rg.itemID and (rg.quantity or 0) > 0 then
+								queueConsumerNeedByItem[rg.itemID] = (queueConsumerNeedByItem[rg.itemID] or 0) + (rg.quantity * cmd.count)
+							end
+						end
+						if rec.outputItemID and rec.outputItemID > 0 then
+							local outQty = cmd.count * math.max(1, rec.numMade or 1)
+							if cmd.isSubcraft then
+								subcraftOutByItem[rec.outputItemID] = (subcraftOutByItem[rec.outputItemID] or 0) + outQty
+							else
+								nonSubProdByItem[rec.outputItemID] = (nonSubProdByItem[rec.outputItemID] or 0) + outQty
+							end
+						end
 					end
 				end
 			end
@@ -615,6 +628,8 @@ function ns:GetSnipeQueueRemaining(itemID)
 			shopping = shopping,
 			directByItem = directByItem,
 			subcraftOutByItem = subcraftOutByItem,
+			queueConsumerNeedByItem = queueConsumerNeedByItem,
+			nonSubProdByItem = nonSubProdByItem,
 			byItem = {},
 		}
 	end
@@ -637,9 +652,10 @@ function ns:GetSnipeQueueRemaining(itemID)
 		rem = directToBuy + math.max(0, indirectNeed - excessOwned)
 		toBuy = rem + pendingQty
 	elseif subOutNeed > 0 then
-		local inBank = self.GetBankCount and self:GetBankCount(itemID) or 0
-		local subNeed = math.max(0, subOutNeed - inBank)
 		local owned = GetOwnedBagAndBankCount(itemID)
+		local consumerNeed = snipeQueueRemCache.queueConsumerNeedByItem[itemID] or 0
+		local nonSubProd = snipeQueueRemCache.nonSubProdByItem[itemID] or 0
+		local subNeed = math.min(subOutNeed, math.max(0, consumerNeed - nonSubProd - owned))
 		local indNeed = math.max(0, indirectNeed - owned)
 		toBuy = math.max(subNeed, indNeed)
 		rem = math.max(0, toBuy - pendingQty)

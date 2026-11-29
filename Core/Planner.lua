@@ -387,6 +387,9 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 		if not itemID or itemID <= 0 then
 			return false
 		end
+		if visited and visited[itemID] then
+			return false
+		end
 		if gatherCache[itemID] ~= nil then
 			return gatherCache[itemID]
 		end
@@ -402,32 +405,30 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 		local producers = self.ItemProducedBy and self.ItemProducedBy[itemID]
 		if producers and #producers > 0 then
 			visited = visited or {}
-			if not visited[itemID] then
-				visited[itemID] = true
-				for _, pid in ipairs(producers) do
-					local prec = self:GetRecipeRecord(pid)
-					if prec and prec.skillLine and self.playerProfessions and self.playerProfessions[prec.skillLine] then
-						local pLearned = self:IsRecipeLearned(pid)
-						local _, _, pTrainer = self:GetRecipeRequiredSkill(pid)
-						local pBasic = self.BasicRecipes and self.BasicRecipes[pid]
-						if pLearned or pTrainer or pBasic then
-							local okAll = true
-							for _, rg in ipairs(prec.reagents or {}) do
-								if not IsSelfGatherable(rg.itemID, visited) and GetBaseHave(rg.itemID) <= 0 then
-									okAll = false
-									break
-								end
+			visited[itemID] = true
+			for _, pid in ipairs(producers) do
+				local prec = self:GetRecipeRecord(pid)
+				if prec and prec.skillLine and self.playerProfessions and self.playerProfessions[prec.skillLine] then
+					local pLearned = self:IsRecipeLearned(pid)
+					local _, _, pTrainer = self:GetRecipeRequiredSkill(pid)
+					local pBasic = self.BasicRecipes and self.BasicRecipes[pid]
+					if pLearned or pTrainer or pBasic then
+						local okAll = true
+						for _, rg in ipairs(prec.reagents or {}) do
+							if not IsSelfGatherable(rg.itemID, visited) then
+								okAll = false
+								break
 							end
-							if okAll then
-								visited[itemID] = nil
-								gatherCache[itemID] = true
-								return true
-							end
+						end
+						if okAll then
+							visited[itemID] = nil
+							gatherCache[itemID] = true
+							return true
 						end
 					end
 				end
-				visited[itemID] = nil
 			end
+			visited[itemID] = nil
 		end
 		gatherCache[itemID] = false
 		return false

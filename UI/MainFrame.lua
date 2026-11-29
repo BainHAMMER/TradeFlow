@@ -1621,7 +1621,7 @@ function ns:CreateDetailsView(parent)
 	end)
 
 	local queueAllBtn = CreateFrame("Button", nil, d, "UIPanelButtonTemplate")
-	queueAllBtn:SetSize(125, 24)
+	queueAllBtn:SetSize(136, 24)
 	queueAllBtn:SetPoint("LEFT", queueBtn, "RIGHT", 6, 0)
 	queueAllBtn:SetText(L["BTN_QUEUE_ALL"])
 	ns.AttachTooltip(queueAllBtn, L["BTN_QUEUE_ALL"], L["BTN_QUEUE_ALL_TIP"])
