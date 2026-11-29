@@ -580,7 +580,7 @@ function ns:GetSnipeQueueRemaining(itemID)
 	end
 	local invRev = self.invRev or 0
 	local queueRev = self.queueRev or 0
-	local priceRev = self.priceRev or 0
+	local priceRev = (self.GetPriceRevision and self:GetPriceRevision()) or 0
 	local pendRev = self.snipePendingRev or 0
 	if not snipeQueueRemCache
 		or snipeQueueRemCache.invRev ~= invRev

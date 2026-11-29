@@ -1339,9 +1339,6 @@ function ProfitMod:OnRefresh()
 		if f.snipePriceBox and f.snipePriceBox.placeholder then
 			f.snipePriceBox.placeholder:SetText(string.format(L["SNIPE_PRICE_PLACEHOLDER"], discPct))
 		end
-		if f.cbAutoScan then
-			f.cbAutoScan:SetChecked(ns.db and ns.db.options and ns.db.options.snipeAutoScan == true)
-		end
 		for _, t in ipairs(targets) do
 			if ns.EvaluateSnipeItem then
 				ns:EvaluateSnipeItem(t.itemID, true)

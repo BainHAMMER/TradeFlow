@@ -90,6 +90,7 @@ function ns:CreateRouteView(parent)
 	local function MakeCheck(label, optKey, fallbackHitW, tipText)
 		return ns.CreateCheckButton(top, {
 			label = label,
+			fallbackHitWidth = fallbackHitW or 60,
 			maxHitWidth = fallbackHitW and math.max(fallbackHitW, 140) or nil,
 			tooltipTitle = tipText and label or nil,
 			tooltipText = tipText,

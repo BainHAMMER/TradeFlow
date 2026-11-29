@@ -287,7 +287,11 @@ function ns.CreateCheckButton(parent, opts)
 	end
 	local hitW = opts.hitWidth
 	if not hitW then
-		local strW = math.floor((cb.text:GetStringWidth() or 80) + 6)
+		local rawW = math.ceil((cb.text.GetStringWidth and cb.text:GetStringWidth()) or 0)
+		if rawW < 20 then
+			rawW = opts.fallbackHitWidth or opts.maxHitWidth or 80
+		end
+		local strW = rawW + 6
 		hitW = opts.maxHitWidth and math.min(opts.maxHitWidth, strW) or strW
 	end
 	cb:SetHitRectInsets(0, -math.max(0, hitW), 0, 0)
@@ -1281,9 +1285,16 @@ function ns:ScanActiveTradeSkill(preserveSkillLine)
 	local prevProf = self.playerProfessions[skillLine]
 	local addedProf = (prevProf == nil)
 	local resolvedSpell = (prevProf and prevProf.spellID) or ResolveProfessionSpellID(skillLine, rawName)
+	local apiTex = nil
+	if C_TradeSkillUI.GetTradeSkillTexture then
+		local okTex, tex = pcall(C_TradeSkillUI.GetTradeSkillTexture, rawID or skillLine)
+		if okTex and tex then
+			apiTex = tex
+		end
+	end
 	local resolvedIcon = (prevProf and prevProf.icon)
 		or self.PROF_ICONS[skillLine]
-		or (C_TradeSkillUI.GetTradeSkillTexture and select(2, pcall(C_TradeSkillUI.GetTradeSkillTexture, rawID or skillLine)))
+		or apiTex
 		or (resolvedSpell and C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(resolvedSpell))
 		or "Interface\\Icons\\Trade_BlackSmithing"
 	self.playerProfessions[skillLine] = {
