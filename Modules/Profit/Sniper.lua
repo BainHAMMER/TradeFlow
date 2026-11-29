@@ -470,51 +470,13 @@ local function ReconcileSnipeQueuePendingWithInbox()
 	return changed
 end
 
-local function FindBestLearnedProducerRecipe(itemID, visited)
-	if not (itemID and itemID > 0 and ns.ItemProducedBy and ns.GetRecipeRecord and ns.IsRecipeLearned) then
-		return nil, nil
-	end
-	local list = ns.ItemProducedBy[itemID]
-	if not list or #list == 0 then
-		return nil, nil
-	end
-	local bestID, bestRec, bestCost = nil, nil, math.huge
-	for _, rID in ipairs(list) do
-		if (not visited or not visited[rID]) and ns:IsRecipeLearned(rID) then
-			local rec = ns:GetRecipeRecord(rID)
-			if rec and rec.reagents and #rec.reagents > 0 and (rec.numMade or 1) > 0 then
-				local cost = 0
-				local priced = true
-				for _, rg in ipairs(rec.reagents) do
-					local up = (ns.IsVendorItem and ns:IsVendorItem(rg.itemID))
-						and (ns.GetVendorPrice and ns:GetVendorPrice(rg.itemID))
-						or (ns.GetSnipeLiveMarketPrice and ns:GetSnipeLiveMarketPrice(rg.itemID))
-						or (ns.GetAuctionPrice and ns:GetAuctionPrice(rg.itemID))
-					if up and up > 0 then
-						cost = cost + up * (rg.quantity or 1)
-					else
-						priced = false
-					end
-				end
-				local unitCost = priced and (cost / math.max(1, rec.numMade or 1)) or (math.huge - 1)
-				if not bestID or unitCost < bestCost then
-					bestID = rID
-					bestRec = rec
-					bestCost = unitCost
-				end
-			end
-		end
-	end
-	return bestID, bestRec
-end
-
 local function ExpandLearnedRawReagents(itemID, parentMaxPrice, ratio, outFn, visited, depth)
 	depth = depth or 0
 	if depth >= 3 or not (itemID and itemID > 0) then
 		return
 	end
 	visited = visited or {}
-	local prodID, rec = FindBestLearnedProducerRecipe(itemID, visited)
+	local prodID, rec = ns.FindBestLearnedProducer and ns:FindBestLearnedProducer(itemID, visited)
 	if not (prodID and rec) then
 		return
 	end
@@ -569,7 +531,7 @@ local function ComputeIndirectRawNeed(shopping, pending, targetItemID)
 		if depth >= 3 or neededOut <= 0 then
 			return
 		end
-		local prodID, rec = FindBestLearnedProducerRecipe(parentID, visited)
+		local prodID, rec = ns.FindBestLearnedProducer and ns:FindBestLearnedProducer(parentID, visited)
 		if not (prodID and rec) then
 			return
 		end

@@ -2458,7 +2458,9 @@ function ns:ToggleSettingsFrame()
 				else
 					ns.db.options[o.key] = checked
 					if o.key == "autoSubcrafts" and checked and ns.ReconcileQueueSubcrafts then
-						ns:ReconcileQueueSubcrafts()
+						if ns:ReconcileQueueSubcrafts() and ns.OnQueueUpdated then
+							ns:OnQueueUpdated(true)
+						end
 					end
 					if o.invalidatePrices and ns.InvalidatePrices then
 						ns:InvalidatePrices()
