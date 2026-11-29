@@ -168,15 +168,19 @@ local function ScanOwnedAuctionsPending()
 		local info = C_AuctionHouse.GetOwnedAuctionInfo(i)
 		if info then
 			local qty = math.max(1, tonumber(info.quantity) or 1)
-			local unitPrice = (tonumber(info.buyoutAmount) and info.buyoutAmount > 0 and info.buyoutAmount)
+			local amt = (tonumber(info.buyoutAmount) and info.buyoutAmount > 0 and info.buyoutAmount)
 				or tonumber(info.bidAmount) or 0
-			local gross = unitPrice * qty
-			local net = math.floor(gross * 0.95 + 0.5)
 			if info.status == soldStatus then
+				-- Для проданных лотов (status == Sold) buyoutAmount в GetOwnedAuctionInfo уже равен полной сумме лота,
+				-- а не цене за 1 шт. (в отличие от активных commodity-лотов).
+				local gross = amt
+				local net = math.floor(gross * 0.95 + 0.5)
 				ahSoldGross = ahSoldGross + gross
 				ahSoldNet = ahSoldNet + net
 				ahSoldCount = ahSoldCount + 1
 			else
+				local gross = amt * qty
+				local net = math.floor(gross * 0.95 + 0.5)
 				activeGross = activeGross + gross
 				activeNet = activeNet + net
 				activeCount = activeCount + 1
