@@ -1343,6 +1343,25 @@ function ns:CreateDetailsView(parent)
 		d.econRows[i] = { label = l, value = v }
 	end
 
+	local chartBtn = CreateFrame("Button", nil, d, "UIPanelButtonTemplate")
+	chartBtn:SetSize(102, 20)
+	chartBtn:SetPoint("BOTTOMRIGHT", -12, 34)
+	chartBtn:SetText(L["CHART_BTN"])
+	chartBtn:SetScript("OnClick", function(self)
+		if self.itemID and ns.TogglePriceChart then
+			ns:TogglePriceChart(self.itemID, self.craftCost, ns.mainFrame)
+		end
+	end)
+	chartBtn:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:SetText(L["CHART_BTN"], 1, 0.82, 0)
+		GameTooltip:AddLine(L["CHART_BTN_TIP"], 0.85, 0.85, 0.85, true)
+		GameTooltip:Show()
+	end)
+	chartBtn:SetScript("OnLeave", GameTooltip_Hide)
+	chartBtn:Hide()
+	d.chartBtn = chartBtn
+
 	local tomtomBtn = CreateFrame("Button", nil, d, "UIPanelButtonTemplate")
 	tomtomBtn:SetSize(66, 18)
 	tomtomBtn:SetPoint("TOPRIGHT", -8, -203)
@@ -1654,6 +1673,11 @@ function ns:RefreshDetailsView()
 			d.tomtomBtn.itemName = nil
 			d.tomtomBtn:Hide()
 		end
+		if d.chartBtn then
+			d.chartBtn.itemID = nil
+			d.chartBtn.craftCost = nil
+			d.chartBtn:Hide()
+		end
 		if d.deBlock then
 			d.deBlock:Hide()
 		end
@@ -1678,6 +1702,23 @@ function ns:RefreshDetailsView()
 	d.outBtn.recipeID = recipeID
 	d.outBtn.itemID = outItemID
 	d.outBtn.icon:SetTexture(icon)
+	if d.chartBtn then
+		local unitCraftCost = (craftCost and craftCost > 0)
+			and math.floor(craftCost / math.max(1, (rec and rec.numMade) or 1) + 0.5)
+			or nil
+		if outItemID and outItemID > 0 then
+			d.chartBtn.itemID = outItemID
+			d.chartBtn.craftCost = unitCraftCost
+			d.chartBtn:Show()
+			if self.UpdatePriceChartIfShown then
+				self:UpdatePriceChartIfShown(outItemID, unitCraftCost)
+			end
+		else
+			d.chartBtn.itemID = nil
+			d.chartBtn.craftCost = nil
+			d.chartBtn:Hide()
+		end
+	end
 
 	local favPrefix = (self.IsRecipeFavorite and self:IsRecipeFavorite(recipeID) and self.GetFavoriteIconMarkup)
 		and self:GetFavoriteIconMarkup() or ""

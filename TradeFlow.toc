@@ -34,6 +34,7 @@ Core\Queue.lua
 UI\VendorAuction.lua
 UI\RouteView.lua
 UI\QueueView.lua
+UI\PriceChart.lua
 UI\MainFrame.lua
 
 Modules\Profit\ProfitEngine.lua
