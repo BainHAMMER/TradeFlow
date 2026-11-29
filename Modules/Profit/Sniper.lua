@@ -206,9 +206,7 @@ local function EnsureSnipeDB()
 	return ns.realmDB.snipeTargets
 end
 
-local function IsAuctionHouseOpen()
-	return (AuctionHouseFrame and AuctionHouseFrame:IsShown()) or (AuctionFrame and AuctionFrame:IsShown())
-end
+local IsAuctionHouseOpen = ns.IsAuctionHouseOpen
 
 local function GetActiveAuctionFrame()
 	if AuctionHouseFrame and AuctionHouseFrame:IsShown() then
@@ -375,6 +373,7 @@ function ns:OnSnipeQueueAhPurchase(itemID, qty)
 			ts = now,
 		}
 	end
+	self.snipePendingRev = (self.snipePendingRev or 0) + 1
 	if self:IsSnipeQueueCapEnabled() then
 		self:RefreshSnipeUI()
 	end
@@ -412,6 +411,9 @@ function ns:ReconcileSnipeQueuePending(rescanBags)
 				changed = true
 			end
 		end
+	end
+	if changed then
+		self.snipePendingRev = (self.snipePendingRev or 0) + 1
 	end
 	return changed
 end
@@ -466,6 +468,9 @@ local function ReconcileSnipeQueuePendingWithInbox()
 				pending[itemID] = nil
 			end
 		end
+	end
+	if changed then
+		ns.snipePendingRev = (ns.snipePendingRev or 0) + 1
 	end
 	return changed
 end
@@ -564,6 +569,8 @@ local function ComputeIndirectRawNeed(shopping, pending, targetItemID)
 	return totalNeed
 end
 
+local snipeQueueRemCache = nil
+
 function ns:GetSnipeQueueRemaining(itemID)
 	if not self:IsSnipeQueueCapEnabled() then
 		return nil, 0, 0
@@ -571,14 +578,69 @@ function ns:GetSnipeQueueRemaining(itemID)
 	if not itemID or itemID <= 0 then
 		return 0, 0, 0
 	end
-	local shopping = self.GetShoppingList and self:GetShoppingList() or {}
-	local directEntry = nil
-	for _, item in ipairs(shopping) do
-		if item.itemID == itemID then
-			directEntry = item
-			break
+	local invRev = self.invRev or 0
+	local queueRev = self.queueRev or 0
+	local priceRev = (self.GetPriceRevision and self:GetPriceRevision()) or 0
+	local pendRev = self.snipePendingRev or 0
+	if not snipeQueueRemCache
+		or snipeQueueRemCache.invRev ~= invRev
+		or snipeQueueRemCache.queueRev ~= queueRev
+		or snipeQueueRemCache.priceRev ~= priceRev
+		or snipeQueueRemCache.pendRev ~= pendRev
+	then
+		local shopping = self.GetShoppingList and self:GetShoppingList() or {}
+		local directByItem = {}
+		for _, item in ipairs(shopping) do
+			if item.itemID then
+				directByItem[item.itemID] = item
+			end
 		end
+		local subcraftOutByItem = {}
+		local queueConsumerNeedByItem = {}
+		local nonSubProdByItem = {}
+		if self.GetQueue and self.GetRecipeRecord then
+			for _, cmd in ipairs(self:GetQueue()) do
+				if cmd.recipeID and (cmd.count or 0) > 0 then
+					local rec = self:GetRecipeRecord(cmd.recipeID)
+					if rec then
+						for _, rg in ipairs(rec.reagents or {}) do
+							if rg.itemID and (rg.quantity or 0) > 0 then
+								queueConsumerNeedByItem[rg.itemID] = (queueConsumerNeedByItem[rg.itemID] or 0) + (rg.quantity * cmd.count)
+							end
+						end
+						if rec.outputItemID and rec.outputItemID > 0 then
+							local outQty = cmd.count * math.max(1, rec.numMade or 1)
+							if cmd.isSubcraft then
+								subcraftOutByItem[rec.outputItemID] = (subcraftOutByItem[rec.outputItemID] or 0) + outQty
+							else
+								nonSubProdByItem[rec.outputItemID] = (nonSubProdByItem[rec.outputItemID] or 0) + outQty
+							end
+						end
+					end
+				end
+			end
+		end
+		snipeQueueRemCache = {
+			invRev = invRev,
+			queueRev = queueRev,
+			priceRev = priceRev,
+			pendRev = pendRev,
+			shopping = shopping,
+			directByItem = directByItem,
+			subcraftOutByItem = subcraftOutByItem,
+			queueConsumerNeedByItem = queueConsumerNeedByItem,
+			nonSubProdByItem = nonSubProdByItem,
+			byItem = {},
+		}
 	end
+	local cached = snipeQueueRemCache.byItem[itemID]
+	if cached then
+		return cached[1], cached[2], cached[3]
+	end
+
+	local shopping = snipeQueueRemCache.shopping
+	local directEntry = snipeQueueRemCache.directByItem[itemID]
+	local subOutNeed = snipeQueueRemCache.subcraftOutByItem[itemID] or 0
 	local pending = EnsureQueuePendingDB()
 	local pendingQty = (type(pending[itemID]) == "table" and tonumber(pending[itemID].qty)) or 0
 	pendingQty = math.max(0, pendingQty)
@@ -589,11 +651,20 @@ function ns:GetSnipeQueueRemaining(itemID)
 		local excessOwned = math.max(0, ((directEntry.inBank or 0) + (directEntry.inMail or 0)) - (directEntry.missing or 0))
 		rem = directToBuy + math.max(0, indirectNeed - excessOwned)
 		toBuy = rem + pendingQty
+	elseif subOutNeed > 0 then
+		local owned = GetOwnedBagAndBankCount(itemID)
+		local consumerNeed = snipeQueueRemCache.queueConsumerNeedByItem[itemID] or 0
+		local nonSubProd = snipeQueueRemCache.nonSubProdByItem[itemID] or 0
+		local subNeed = math.min(subOutNeed, math.max(0, consumerNeed - nonSubProd - owned))
+		local indNeed = math.max(0, indirectNeed - owned)
+		toBuy = math.max(subNeed, indNeed)
+		rem = math.max(0, toBuy - pendingQty)
 	else
 		local owned = GetOwnedBagAndBankCount(itemID)
 		rem = math.max(0, indirectNeed - owned - pendingQty)
 		toBuy = math.max(0, indirectNeed - owned)
 	end
+	snipeQueueRemCache.byItem[itemID] = { rem, toBuy, pendingQty }
 	return rem, toBuy, pendingQty
 end
 
@@ -679,6 +750,16 @@ function ns:AddSnipeTarget(itemID, maxPrice, recipeID, deferSync, isManual)
 	return true
 end
 
+local function NormalizeMoneyString(s)
+	return s:gsub(",", ".")
+		:gsub("Г", "g"):gsub("г", "g")
+		:gsub("З", "g"):gsub("з", "g")
+		:gsub("С", "s"):gsub("с", "s")
+		:gsub("М", "c"):gsub("м", "c")
+		:gsub("G", "g"):gsub("S", "s"):gsub("C", "c")
+		:gsub("%s+", "")
+end
+
 function ns.ParseMoneyInput(text)
 	if text == nil then
 		return nil
@@ -687,13 +768,7 @@ function ns.ParseMoneyInput(text)
 	if s == "" then
 		return nil
 	end
-	s = s:gsub(",", ".")
-		:gsub("Г", "g"):gsub("г", "g")
-		:gsub("З", "g"):gsub("з", "g")
-		:gsub("С", "s"):gsub("с", "s")
-		:gsub("М", "c"):gsub("м", "c")
-		:gsub("G", "g"):gsub("S", "s"):gsub("C", "c")
-		:gsub("%s+", "")
+	s = NormalizeMoneyString(s)
 	local gStr = s:match("(%d*%.?%d+)g")
 	local sStr = s:match("(%d*%.?%d+)s")
 	local cStr = s:match("(%d*%.?%d+)c")
@@ -809,13 +884,7 @@ local function ParseOptionalMoneyLimit(text)
 	if s == "" or s == "0" then
 		return 0
 	end
-	local norm = s:gsub(",", ".")
-		:gsub("Г", "g"):gsub("г", "g")
-		:gsub("З", "g"):gsub("з", "g")
-		:gsub("С", "s"):gsub("с", "s")
-		:gsub("М", "c"):gsub("м", "c")
-		:gsub("G", "g"):gsub("S", "s"):gsub("C", "c")
-		:gsub("%s+", "")
+	local norm = NormalizeMoneyString(s)
 	if norm == "0.0"
 		or norm:match("^0+[gsc]$")
 		or norm:match("^0+g0+s$")
@@ -876,7 +945,7 @@ function ns:ResolveItemIDFromInput(input)
 	end
 
 	-- Поиск по известным TradeFlow предметам (сумки, банк, рецепты, распыл, текущие цели снайпа)
-	local qLow = s:lower()
+	local qLow = ns.Utf8Lower(s)
 	local checked = {}
 	local subMatchID, subMatchLen = nil, math.huge
 	local function CheckItem(id)
@@ -887,10 +956,11 @@ function ns:ResolveItemIDFromInput(input)
 		local itemName = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
 			or (C_Item and C_Item.GetItemInfo and C_Item.GetItemInfo(id))
 		if type(itemName) == "string" and itemName ~= "" then
-			if itemName == s or itemName:lower() == qLow then
+			local itemLow = ns.Utf8Lower(itemName)
+			if itemName == s or itemLow == qLow then
 				return id
 			end
-			if itemName:lower():find(qLow, 1, true) and #itemName < subMatchLen then
+			if itemLow:find(qLow, 1, true) and #itemName < subMatchLen then
 				subMatchID = id
 				subMatchLen = #itemName
 			end
@@ -1036,6 +1106,10 @@ function ns:GetRecipeSnipePreview(recipeID, discountRatio, craftPlan)
 					else
 						AddRawReagents(b.itemID, math.max(1, math.floor(ahP * ratio + 0.5)))
 					end
+				elseif b.source ~= "vendor" then
+					local liveP = self.GetSnipeLiveMarketPrice and self:GetSnipeLiveMarketPrice(b.itemID)
+					local effMax = (liveP and liveP > 0) and AddAhReagent(b.itemID, liveP) or nil
+					AddRawReagents(b.itemID, effMax)
 				end
 			end
 		end
@@ -1072,10 +1146,25 @@ function ns:ImportShoppingToSnipe(discountRatio)
 	local added = 0
 	for _, item in ipairs(shopping) do
 		local buyQty = (item.toBuy ~= nil) and item.toBuy or item.missing
-		if item.itemID and item.source == "ah" and (buyQty or 0) > 0 and item.unitPrice and item.unitPrice > 0 then
-			local parentMax = targets[item.itemID] and targets[item.itemID].maxPrice
-				or math.max(1, math.floor(item.unitPrice * ratio + 0.5))
-			if not targets[item.itemID] then
+		if item.itemID and item.source ~= "vendor" and (buyQty or 0) > 0 then
+			local unitP = (item.unitPrice and item.unitPrice > 0 and item.unitPrice)
+				or (self.GetSnipeLiveMarketPrice and self:GetSnipeLiveMarketPrice(item.itemID))
+				or nil
+			local parentMax = targets[item.itemID] and targets[item.itemID].maxPrice or nil
+			if not parentMax and unitP and unitP > 0 then
+				parentMax = math.max(1, math.floor(unitP * ratio + 0.5))
+			end
+			if not parentMax and self.FindBestLearnedProducer and self.GetRecipeEconomy then
+				local prodID, rec = self:FindBestLearnedProducer(item.itemID, {})
+				if prodID and rec then
+					local craftCost = self:GetRecipeEconomy(prodID)
+					if craftCost and craftCost > 0 then
+						local numMade = math.max(1, rec.numMade or 1)
+						parentMax = math.max(1, math.floor((craftCost / numMade) * ratio + 0.5))
+					end
+				end
+			end
+			if parentMax and parentMax > 0 and not targets[item.itemID] then
 				if self:AddSnipeTarget(item.itemID, parentMax, nil, true) then
 					added = added + 1
 				end
@@ -1085,6 +1174,36 @@ function ns:ImportShoppingToSnipe(discountRatio)
 					added = added + 1
 				end
 			end, {}, 0)
+		end
+	end
+	-- Также добавляем полуфабрикаты из подкрафтов очереди (например, Масло черноротика при включённом авто-подкрафте)
+	if self.GetQueue and self.GetRecipeRecord then
+		for _, cmd in ipairs(self:GetQueue()) do
+			if cmd.isSubcraft and cmd.recipeID and (cmd.count or 0) > 0 then
+				local rec = self:GetRecipeRecord(cmd.recipeID)
+				local outID = rec and rec.outputItemID
+				if outID and outID > 0 and not targets[outID] and not (self.IsVendorItem and self:IsVendorItem(outID)) then
+					local mktP = (self.GetSnipeLiveMarketPrice and self:GetSnipeLiveMarketPrice(outID))
+						or (self.GetAuctionPrice and self:GetAuctionPrice(outID))
+					local craftUnit = nil
+					if self.GetRecipeEconomy then
+						local craftCost = self:GetRecipeEconomy(cmd.recipeID)
+						if craftCost and craftCost > 0 then
+							craftUnit = craftCost / math.max(1, rec.numMade or 1)
+						end
+					end
+					local baseP = mktP
+					if craftUnit and craftUnit > 0 and (not baseP or craftUnit < baseP) then
+						baseP = craftUnit
+					end
+					if baseP and baseP > 0 then
+						local maxP = math.max(1, math.floor(baseP * ratio + 0.5))
+						if self:AddSnipeTarget(outID, maxP, cmd.recipeID, true) then
+							added = added + 1
+						end
+					end
+				end
+			end
 		end
 	end
 	if added > 0 then
@@ -2058,13 +2177,7 @@ function ns:RefreshSnipeBar()
 		snipeBar:SetFrameStrata("DIALOG")
 		snipeBar:SetToplevel(true)
 		snipeBar:SetClampedToScreen(true)
-		snipeBar:SetBackdrop({
-			bgFile = "Interface\\Buttons\\WHITE8X8",
-			edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-			tile = true, tileSize = 16, edgeSize = 12,
-			insets = { left = 3, right = 3, top = 3, bottom = 3 },
-		})
-		snipeBar:SetBackdropColor(0.08, 0.07, 0.05, 0.96)
+		ns.StylePanel(snipeBar, 0.08, 0.07, 0.05, 0.96)
 
 		snipeBar.label = snipeBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 		snipeBar.label:SetPoint("LEFT", 10, 0)
@@ -2090,23 +2203,17 @@ function ns:RefreshSnipeBar()
 		end)
 		snipeBar.settingsBtn:SetScript("OnLeave", GameTooltip_Hide)
 
-		snipeBar.autoScanCb = CreateFrame("CheckButton", nil, snipeBar, "UICheckButtonTemplate")
-		snipeBar.autoScanCb:SetSize(22, 22)
+		snipeBar.autoScanCb = ns.CreateCheckButton(snipeBar, {
+			size = 22,
+			label = L["SNIPE_AUTOSCAN_SHORT"],
+			hitWidth = 44,
+			tooltipTitle = function() return L["SNIPE_AUTOSCAN_CB"] end,
+			tooltipText = function() return string.format(L["SNIPE_AUTOSCAN_TIP"], ns:GetSnipeAutoScanInterval()) end,
+			onClick = function(self)
+				ns:SetSnipeAutoScanEnabled(self:GetChecked() and true or false)
+			end,
+		})
 		snipeBar.autoScanCb:SetPoint("RIGHT", snipeBar.settingsBtn, "LEFT", -48, 0)
-		snipeBar.autoScanCb.text = snipeBar.autoScanCb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		snipeBar.autoScanCb.text:SetPoint("LEFT", snipeBar.autoScanCb, "RIGHT", 2, 0)
-		snipeBar.autoScanCb.text:SetText(L["SNIPE_AUTOSCAN_SHORT"])
-		snipeBar.autoScanCb:SetHitRectInsets(0, -44, 0, 0)
-		snipeBar.autoScanCb:SetScript("OnClick", function(self)
-			ns:SetSnipeAutoScanEnabled(self:GetChecked() and true or false)
-		end)
-		snipeBar.autoScanCb:SetScript("OnEnter", function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_TOP")
-			GameTooltip:SetText(L["SNIPE_AUTOSCAN_CB"], 1, 0.82, 0)
-			GameTooltip:AddLine(string.format(L["SNIPE_AUTOSCAN_TIP"], ns:GetSnipeAutoScanInterval()), 0.85, 0.85, 0.85, true)
-			GameTooltip:Show()
-		end)
-		snipeBar.autoScanCb:SetScript("OnLeave", GameTooltip_Hide)
 
 		snipeBar.scanBtn = CreateFrame("Button", nil, snipeBar, "UIPanelButtonTemplate")
 		snipeBar.scanBtn:SetSize(104, 24)
@@ -2352,35 +2459,13 @@ end
 
 function ns:ToggleSniperSettingsFrame(anchorBtn, anchorKind)
 	if not sniperSettingsFrame then
-		local sf = CreateFrame("Frame", "TradeFlowSniperSettingsFrame", UIParent, "BackdropTemplate")
-		sf:SetSize(350, 330)
-		sf:SetFrameStrata("DIALOG")
-		sf:SetToplevel(true)
-		sf:SetClampedToScreen(true)
-		sf:SetMovable(true)
-		sf:EnableMouse(true)
-		sf:RegisterForDrag("LeftButton")
-		sf:SetScript("OnDragStart", sf.StartMoving)
-		sf:SetScript("OnDragStop", sf.StopMovingOrSizing)
-		if sf.SetBackdrop then
-			sf:SetBackdrop({
-				bgFile = "Interface\\Buttons\\WHITE8X8",
-				edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-				tile = true, tileSize = 16, edgeSize = 12,
-				insets = { left = 3, right = 3, top = 3, bottom = 3 },
-			})
-			sf:SetBackdropColor(0.07, 0.065, 0.055, 0.98)
-			sf:SetBackdropBorderColor(0.55, 0.45, 0.25, 0.9)
-		end
+		local sf = ns.CreateDialogFrame("TradeFlowSniperSettingsFrame", {
+			width = 350, height = 330,
+			bgR = 0.07, bgG = 0.065, bgB = 0.055, bgA = 0.98,
+			brR = 0.55, brG = 0.45, brB = 0.25, brA = 0.9,
+			title = "|cffffd100" .. L["SNIPE_SETTINGS_TITLE"] .. "|r",
+		})
 		sf:Hide()
-
-		local title = sf:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-		title:SetPoint("TOPLEFT", 12, -10)
-		title:SetText("|cffffd100" .. L["SNIPE_SETTINGS_TITLE"] .. "|r")
-
-		local close = CreateFrame("Button", nil, sf, "UIPanelCloseButton")
-		close:SetPoint("TOPRIGHT", -2, -2)
-		close:SetScript("OnClick", function() sf:Hide() end)
 
 		local function MakeLimitRow(labelText, tipTitle, tipText, y)
 			local box = CreateFrame("EditBox", nil, sf, "InputBoxTemplate")
@@ -2418,52 +2503,31 @@ function ns:ToggleSniperSettingsFrame(anchorBtn, anchorKind)
 		sf.discountPctBox = MakeLimitRow(L["SNIPE_DISCOUNT_PCT"], L["SNIPE_DISCOUNT_PCT"], L["SNIPE_DISCOUNT_PCT_TIP"], -166)
 		sf.discountPctBox.placeholder:SetText("5 - 80")
 
-		local cbAutoScan = CreateFrame("CheckButton", nil, sf, "UICheckButtonTemplate")
-		cbAutoScan:SetSize(22, 22)
+		local cbAutoScan = ns.CreateCheckButton(sf, {
+			size = 22, textGap = 4, hitWidth = 240,
+			label = L["SNIPE_AUTOSCAN_CB"],
+			tooltipTitle = function() return L["SNIPE_AUTOSCAN_CB"] end,
+			tooltipText = function() return string.format(L["SNIPE_AUTOSCAN_TIP"], ns:GetSnipeAutoScanInterval()) end,
+		})
 		cbAutoScan:SetPoint("TOPLEFT", 10, -194)
-		cbAutoScan.text = cbAutoScan:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		cbAutoScan.text:SetPoint("LEFT", cbAutoScan, "RIGHT", 4, 0)
-		cbAutoScan.text:SetText(L["SNIPE_AUTOSCAN_CB"])
-		cbAutoScan:SetHitRectInsets(0, -240, 0, 0)
-		cbAutoScan:SetScript("OnEnter", function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_TOP")
-			GameTooltip:SetText(L["SNIPE_AUTOSCAN_CB"], 1, 0.82, 0)
-			GameTooltip:AddLine(string.format(L["SNIPE_AUTOSCAN_TIP"], ns:GetSnipeAutoScanInterval()), 0.85, 0.85, 0.85, true)
-			GameTooltip:Show()
-		end)
-		cbAutoScan:SetScript("OnLeave", GameTooltip_Hide)
 		sf.cbAutoScan = cbAutoScan
 
-		local cbAutoReprice = CreateFrame("CheckButton", nil, sf, "UICheckButtonTemplate")
-		cbAutoReprice:SetSize(22, 22)
+		local cbAutoReprice = ns.CreateCheckButton(sf, {
+			size = 22, textGap = 4, hitWidth = 240,
+			label = L["SNIPE_AUTOREPRICE_CB"],
+			tooltipTitle = function() return L["SNIPE_AUTOREPRICE_CB"] end,
+			tooltipText = function() return string.format(L["SNIPE_AUTOREPRICE_TIP"], ns:GetSnipeDiscountPct()) end,
+		})
 		cbAutoReprice:SetPoint("TOPLEFT", 10, -220)
-		cbAutoReprice.text = cbAutoReprice:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		cbAutoReprice.text:SetPoint("LEFT", cbAutoReprice, "RIGHT", 4, 0)
-		cbAutoReprice.text:SetText(L["SNIPE_AUTOREPRICE_CB"])
-		cbAutoReprice:SetHitRectInsets(0, -240, 0, 0)
-		cbAutoReprice:SetScript("OnEnter", function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_TOP")
-			GameTooltip:SetText(L["SNIPE_AUTOREPRICE_CB"], 1, 0.82, 0)
-			GameTooltip:AddLine(string.format(L["SNIPE_AUTOREPRICE_TIP"], ns:GetSnipeDiscountPct()), 0.85, 0.85, 0.85, true)
-			GameTooltip:Show()
-		end)
-		cbAutoReprice:SetScript("OnLeave", GameTooltip_Hide)
 		sf.cbAutoReprice = cbAutoReprice
 
-		local cbLimitByQueue = CreateFrame("CheckButton", nil, sf, "UICheckButtonTemplate")
-		cbLimitByQueue:SetSize(22, 22)
+		local cbLimitByQueue = ns.CreateCheckButton(sf, {
+			size = 22, textGap = 4, hitWidth = 240,
+			label = L["SNIPE_LIMIT_QUEUE_CB"],
+			tooltipTitle = function() return L["SNIPE_LIMIT_QUEUE_CB"] end,
+			tooltipText = function() return L["SNIPE_LIMIT_QUEUE_TIP"] end,
+		})
 		cbLimitByQueue:SetPoint("TOPLEFT", 10, -246)
-		cbLimitByQueue.text = cbLimitByQueue:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		cbLimitByQueue.text:SetPoint("LEFT", cbLimitByQueue, "RIGHT", 4, 0)
-		cbLimitByQueue.text:SetText(L["SNIPE_LIMIT_QUEUE_CB"])
-		cbLimitByQueue:SetHitRectInsets(0, -240, 0, 0)
-		cbLimitByQueue:SetScript("OnEnter", function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_TOP")
-			GameTooltip:SetText(L["SNIPE_LIMIT_QUEUE_CB"], 1, 0.82, 0)
-			GameTooltip:AddLine(L["SNIPE_LIMIT_QUEUE_TIP"], 0.85, 0.85, 0.85, true)
-			GameTooltip:Show()
-		end)
-		cbLimitByQueue:SetScript("OnLeave", GameTooltip_Hide)
 		sf.cbLimitByQueue = cbLimitByQueue
 
 		local hint = sf:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")

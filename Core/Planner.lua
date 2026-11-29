@@ -1,6 +1,38 @@
 local _, ns = ...
 local L = ns.L
 
+-- Предметы, добываемые собирательными профессиями (для режима «Самообеспечение»)
+local GATHER_ITEM_TO_PROF = {
+	-- Горное дело (186): руды, камни, самоцветы из жил
+	[2770] = 186, [2771] = 186, [2772] = 186, [2775] = 186, [2776] = 186,
+	[3858] = 186, [7911] = 186, [10620] = 186, [11370] = 186,
+	[2835] = 186, [2836] = 186, [2838] = 186, [7912] = 186, [12365] = 186,
+	[774] = 186, [818] = 186, [1210] = 186, [1206] = 186, [1705] = 186,
+	[1529] = 186, [3864] = 186, [7909] = 186, [7910] = 186, [12799] = 186,
+	[12361] = 186, [12364] = 186, [12800] = 186, [12363] = 186,
+	[7067] = 186, [7068] = 186, [7075] = 186, [7077] = 186,
+	-- Травничество (182)
+	[2447] = 182, [765] = 182, [2449] = 182, [785] = 182, [2450] = 182,
+	[2452] = 182, [3820] = 182, [2453] = 182, [3355] = 182, [3369] = 182,
+	[3356] = 182, [3357] = 182, [3818] = 182, [3821] = 182, [3358] = 182,
+	[3819] = 182, [4625] = 182, [8831] = 182, [8153] = 182, [8836] = 182,
+	[8838] = 182, [8839] = 182, [8845] = 182, [8846] = 182, [13464] = 182,
+	[13463] = 182, [13465] = 182, [13466] = 182, [13467] = 182, [13468] = 182,
+	-- Снятие шкур (393)
+	[2934] = 393, [2318] = 393, [2319] = 393, [4234] = 393, [4304] = 393, [8170] = 393,
+	[783] = 393, [4232] = 393, [4235] = 393, [8169] = 393, [8171] = 393,
+	[6470] = 393, [6471] = 393, [7286] = 393, [7287] = 393, [7392] = 393,
+	[8154] = 393, [15408] = 393, [8167] = 393, [8368] = 393, [7428] = 393,
+	[15419] = 393, [15423] = 393, [15422] = 393, [15417] = 393, [17012] = 393,
+	[15416] = 393, [15415] = 393, [15412] = 393, [15414] = 393, [8165] = 393, [12607] = 393,
+	-- Рыбная ловля (356)
+	[6358] = 356, [6359] = 356, [13422] = 356, [6522] = 356, [6291] = 356,
+	[6289] = 356, [6299] = 356, [6317] = 356, [6361] = 356, [6308] = 356,
+	[6362] = 356, [8365] = 356, [13759] = 356, [13760] = 356, [4603] = 356,
+	[13754] = 356, [13756] = 356, [13755] = 356, [13758] = 356, [21153] = 356,
+	[21071] = 356, [13888] = 356, [13893] = 356, [13889] = 356,
+}
+
 -------------------------------------------------------------------------------
 -- Калькулятор шанса скиллапа (SkillUp) и построение оптимального маршрута прокачки
 -------------------------------------------------------------------------------
@@ -342,9 +374,88 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 			break
 		end
 	end
+	local isSelfMode = (priority == "self")
+	local baseHaveCache = {}
+	local function GetBaseHave(itemID)
+		if baseHaveCache[itemID] == nil then
+			baseHaveCache[itemID] = self:GetBagCount(itemID) + self:GetBankCount(itemID)
+		end
+		return baseHaveCache[itemID]
+	end
+	local gatherCache = {}
+	local function IsSelfGatherable(itemID, visited)
+		if not itemID or itemID <= 0 then
+			return false
+		end
+		if visited and visited[itemID] then
+			return false
+		end
+		if gatherCache[itemID] ~= nil then
+			return gatherCache[itemID]
+		end
+		if self.IsVendorItem and self:IsVendorItem(itemID) then
+			gatherCache[itemID] = true
+			return true
+		end
+		local reqProf = GATHER_ITEM_TO_PROF[itemID]
+		if reqProf and self.playerProfessions and self.playerProfessions[reqProf] then
+			gatherCache[itemID] = true
+			return true
+		end
+		local producers = self.ItemProducedBy and self.ItemProducedBy[itemID]
+		if producers and #producers > 0 then
+			visited = visited or {}
+			visited[itemID] = true
+			for _, pid in ipairs(producers) do
+				local prec = self:GetRecipeRecord(pid)
+				if prec and prec.skillLine and self.playerProfessions and self.playerProfessions[prec.skillLine] then
+					local pLearned = self:IsRecipeLearned(pid)
+					local _, _, pTrainer = self:GetRecipeRequiredSkill(pid)
+					local pBasic = self.BasicRecipes and self.BasicRecipes[pid]
+					if pLearned or pTrainer or pBasic then
+						local okAll = true
+						for _, rg in ipairs(prec.reagents or {}) do
+							if not IsSelfGatherable(rg.itemID, visited) then
+								okAll = false
+								break
+							end
+						end
+						if okAll then
+							visited[itemID] = nil
+							gatherCache[itemID] = true
+							return true
+						end
+					end
+				end
+			end
+			visited[itemID] = nil
+		end
+		gatherCache[itemID] = false
+		return false
+	end
+
 	local pricedCandidates = {}
 	for _, c in ipairs(candidates) do
-		if c.craftCost ~= nil then
+		if isSelfMode then
+			-- В режиме «Самообеспечение» исключаем покупные рецепты с АХ, но допускаем рецепты без цены АХ,
+			-- если их реагенты уже есть на руках или добываются нашими профессиями
+			if not (c.scrollItemID and not c.isVendorScroll) then
+				if c.craftCost ~= nil then
+					pricedCandidates[#pricedCandidates + 1] = c
+				elseif c.reagents and #c.reagents > 0 then
+					local allSelf = true
+					for _, b in ipairs(c.reagents) do
+						if not IsSelfGatherable(b.itemID) and GetBaseHave(b.itemID) <= 0 then
+							allSelf = false
+							break
+						end
+					end
+					if allSelf then
+						pricedCandidates[#pricedCandidates + 1] = c
+					end
+				end
+			end
+		elseif c.craftCost ~= nil then
 			pricedCandidates[#pricedCandidates + 1] = c
 		end
 	end
@@ -354,13 +465,6 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 	local totalCost = 0
 	local totalGrossCost = 0
 	local totalReturn = 0
-	local baseHaveCache = {}
-	local function GetBaseHave(itemID)
-		if baseHaveCache[itemID] == nil then
-			baseHaveCache[itemID] = self:GetBagCount(itemID) + self:GetBankCount(itemID)
-		end
-		return baseHaveCache[itemID]
-	end
 	local function CopyMap(src)
 		local dst = {}
 		for k, v in pairs(src) do
@@ -376,7 +480,7 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 			local prodAvail = (state.produced and state.produced[b.itemID]) or 0
 			local need = b.quantity * n
 			local fromProd = math.min(prodAvail, need)
-			if fromProd > 0 then
+			if fromProd > 0 and not isSelfMode then
 				-- Потреблённый полуфабрикат из предыдущего шага маршрута не уйдёт на продажу: снимаем его авансовую выручку
 				cost = cost + fromProd * ((state.prodReturn and state.prodReturn[b.itemID]) or 0)
 			end
@@ -385,18 +489,34 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 				local unitPrice = b.unitPrice or 0
 				local baseAvail = math.max(0, GetBaseHave(b.itemID) - (state.used[b.itemID] or 0))
 				local fromBase = math.min(baseAvail, rem)
-				-- Реагенты из сумок/банка оцениваем по их рыночной цене (упущенная выгода / opportunity cost)
-				cost = cost + fromBase * unitPrice
-				local toBuy = rem - fromBase
-				if toBuy > 0 then
-					if checkAhStock and b.source == "ah" and self.EvalAuctionBuyCost then
-						local lineCost, shortage = self:EvalAuctionBuyCost(b.itemID, state.ahBought[b.itemID] or 0, toBuy, unitPrice)
-						cost = cost + lineCost
-						if shortage > 0 then
-							ahPenalty = ahPenalty + shortage * math.max(500, unitPrice * 0.5)
+				if isSelfMode then
+					-- В режиме «Самообеспечение» реагенты на руках бесплатны (макс. приоритет),
+					-- добываемые своей профой имеют малый вес труда, а недобываемые штрафуются
+					local toBuy = rem - fromBase
+					if toBuy > 0 then
+						if self.IsVendorItem and self:IsVendorItem(b.itemID) then
+							cost = cost + toBuy * unitPrice
+						elseif IsSelfGatherable(b.itemID) then
+							cost = cost + toBuy * 5000
+						else
+							cost = cost + toBuy * unitPrice
+							ahPenalty = ahPenalty + toBuy * 10000000
 						end
-					else
-						cost = cost + toBuy * unitPrice
+					end
+				else
+					-- Реагенты из сумок/банка оцениваем по их рыночной цене (упущенная выгода / opportunity cost)
+					cost = cost + fromBase * unitPrice
+					local toBuy = rem - fromBase
+					if toBuy > 0 then
+						if checkAhStock and b.source == "ah" and self.EvalAuctionBuyCost then
+							local lineCost, shortage = self:EvalAuctionBuyCost(b.itemID, state.ahBought[b.itemID] or 0, toBuy, unitPrice)
+							cost = cost + lineCost
+							if shortage > 0 then
+								ahPenalty = ahPenalty + shortage * math.max(500, unitPrice * 0.5)
+							end
+						else
+							cost = cost + toBuy * unitPrice
+						end
 					end
 				end
 			end
@@ -501,7 +621,7 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 				local chance = entry.chance
 				local craftsPerPoint = entry.craftsPerPoint
 				local buyCostForPoint, ahPenalty = EvalStateBuyCost(state, c, craftsPerPoint)
-				local returnForPoint = (c.unitReturn or 0) * craftsPerPoint
+				local returnForPoint = isSelfMode and 0 or ((c.unitReturn or 0) * craftsPerPoint)
 				local netTotal = buyCostForPoint - returnForPoint
 				local rngPenalty = 0
 				if priority ~= "profit" then
@@ -853,17 +973,27 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 				local haveBase = finalPool[b.itemID]
 				local takeBase = math.min(haveBase, rem)
 				finalPool[b.itemID] = haveBase - takeBase
-				stepBuyCost = stepBuyCost + takeBase * (b.unitPrice or 0)
 				local toBuy = rem - takeBase
-				if checkAhStock and b.source == "ah" and toBuy > 0 and self.EvalAuctionBuyCost then
-					local lineCost, shortage = self:EvalAuctionBuyCost(b.itemID, finalAhBought[b.itemID] or 0, toBuy, b.unitPrice)
-					stepBuyCost = stepBuyCost + lineCost
-					finalAhBought[b.itemID] = (finalAhBought[b.itemID] or 0) + toBuy
-					if shortage > 0 then
-						st.lowStock = true
+				if isSelfMode then
+					-- В режиме «Самообеспечение» считаем только реальные траты золота (торговец, тренер,
+					-- и крайний фолбэк с АХ); уже имеющиеся и добываемые своими профами материалы = 0
+					if toBuy > 0 then
+						if (self.IsVendorItem and self:IsVendorItem(b.itemID)) or not IsSelfGatherable(b.itemID) then
+							stepBuyCost = stepBuyCost + toBuy * (b.unitPrice or 0)
+						end
 					end
 				else
-					stepBuyCost = stepBuyCost + toBuy * (b.unitPrice or 0)
+					stepBuyCost = stepBuyCost + takeBase * (b.unitPrice or 0)
+					if checkAhStock and b.source == "ah" and toBuy > 0 and self.EvalAuctionBuyCost then
+						local lineCost, shortage = self:EvalAuctionBuyCost(b.itemID, finalAhBought[b.itemID] or 0, toBuy, b.unitPrice)
+						stepBuyCost = stepBuyCost + lineCost
+						finalAhBought[b.itemID] = (finalAhBought[b.itemID] or 0) + toBuy
+						if shortage > 0 then
+							st.lowStock = true
+						end
+					else
+						stepBuyCost = stepBuyCost + toBuy * (b.unitPrice or 0)
+					end
 				end
 			end
 			st._stepBuyCost = stepBuyCost
