@@ -1,5 +1,34 @@
 # Changelog / Список изменений
 
+## v1.1.0
+### RU
+- **Собирательные и классовые профессии:** убран жёсткий список разрешённых профессий — **Снятие шкур**, **Травничество**, **Рыбная ловля** и классовые профессии с создаваемыми рецептами (например, «Лагерный стул») теперь полноценно работают в `TradeFlow`, отображаются в шапке (до 8 иконок с адаптивным шагом) и участвуют в очереди, покупках и заработке.
+- **Калькулятор прокачки — режим «Самообеспечение»:** новый 3-й режим приоритета (`Быстрее → Дешевле → Самообеспечение`, ЛКМ/ПКМ) строит маршрут прокачки из реагентов в сумках/банке, у торговца и добываемых вашими собирательными профессиями (`Горное дело`, `Травничество`, `Снятие шкур`, `Рыбная ловля`), не учитывая закупочную цену АХ для собственных и добываемых материалов.
+- **Улучшенный интерфейс, скроллбары и понятные подсказки (UX):**
+  - Добавлены скроллбары с пропорциональным бегунком в **Очередь / Список покупок**, **Калькулятор прокачки** и **Заработок / Снайпер / Лог**.
+  - Добавлены подробные тултипы ко всем кнопкам, фильтрам, режимам сортировки и кликам по строкам (`ПКМ` — избранное / листать назад, `СКМ` — график цен из Заработка и Снайпера).
+  - Кнопка **«В очередь все»** показывает точный остаток крафтов (`В очередь все (N)`), в поле количества работают `Shift`-клик (±5) и колёсико мыши, в поиске — плейсхолдер, автоскрытие `X` и регистронезависимый поиск по кириллице (также в Снайпере).
+  - Разгружена шапка Снайпера (убран дубль «Авто-скан», расширены поля ввода), исправлен возможный наезд текста «Итого» в Списке покупок, окно графика цен теперь перетаскивается за заголовок, закрывается по `Esc` и показывает тултип предмета.
+- **Оптимизация производительности и исправления:**
+  - Кэширование Списка покупок и остатков очереди Снайпера, дебаунс поиска рецептов (`0.10с`), оптимизация тикера кулдаунов и вёрстки строк очереди, централизация общих UI-хелперов, устранён двойной скан при открытии торговца.
+  - **Снайпер «Из очереди»:** корректно подхватывает полуфабрикаты из подкрафтов очереди (например, Масло черноротика) и базовое сырьё, даже если у промежуточного предмета нет цены в Auctionator; защищён от перепокупки после забора с почты.
+  - **Очередь, Лог и Торговец:** авто-подкрафт, который дороже покупки на АХ, больше не ставится сверх имеющегося сырья в сумках; исправлен расчёт суммы **«В пути»** для проданных лотов АХ (убрано лишнее умножение на количество); при нехватке золота у торговца или тренера выводится понятное сообщение в чат.
+
+### EN
+- **Gathering & Class Professions Support:** removed the hardcoded profession whitelist — **Skinning**, **Herbalism**, **Fishing**, and class professions with craftable recipes now work natively in `TradeFlow` with up to 8 adaptive header buttons and live recipe registration.
+- **Self-Found Leveling Mode:** added a 3rd priority mode (`Faster → Cheaper → Self-found`, Left/Right-click) in the Leveling Calculator that plans leveling from bags/bank, vendor goods, and materials gatherable by your gathering professions (Mining, Herbalism, Skinning, Fishing), excluding AH prices for owned and self-gatherable materials.
+- **UI/UX Polish, Scrollbars & Tooltips:**
+  - Added proportional scrollbars to **Queue / Shopping List**, **Leveling Calculator**, and **Profit / Sniper / Log** lists.
+  - Added clear tooltips across all buttons, filters, sort dropdown items, and row click shortcuts (Right-click to favorite or cycle backwards, Middle-click to open Price Chart from Profit/Sniper).
+  - **Queue All** now displays the live craftable count (`Queue All (N)`); quantity controls support `Shift`-click (±5) and mouse wheel; recipe and Sniper search support placeholder/auto-hide clear button and UTF-8 Cyrillic case-insensitive matching.
+  - Decluttered the Sniper subtab header (wider item/price inputs), prevented Shopping List total overlap, and made the Price Chart draggable by its header with item tooltips and `Esc` close.
+- **Performance & Bug Fixes:**
+  - Cached Shopping List and Sniper queue-remaining calculations, added `0.10s` search debounce, optimized cooldown ticks and row layout caching, centralized shared UI/Core helpers, and removed duplicate `MERCHANT_SHOW` handling.
+  - **Sniper Import from Queue:** now includes queue subcraft intermediates and expands learned raw materials even when intermediates lack an Auctionator price, without over-buying after mailbox looting.
+  - **Queue, Profit Log & Vendor:** capped costlier-than-AH auto-subcrafts to raw materials already on hand; fixed **In transit** sold-auction total (stopped double-multiplying `buyoutAmount * quantity` on sold lots); added chat error messages when gold is insufficient at a vendor or trainer.
+
+---
+
 ## v1.0.19
 ### RU
 - **График истории цен и рекомендации по продаже:** в «Деталях рецепта» появилась кнопка **«График цен»** — всплывающее окно с 21-дневным графиком цены готового предмета из Auctionator, линиями средней цены и себестоимости крафта, интерактивным тултипом по дням, сигналом «выставлять сейчас / придержать», анализом лучших дней недели и встроенным 4-слотовым трекером лучшего времени суток (`Ночь / Утро / День / Вечер`).
