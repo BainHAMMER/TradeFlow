@@ -2,7 +2,7 @@
 
 Detailed implementation notes for developers. End-user release notes live in [CHANGELOG.md](CHANGELOG.md).
 
-## v1.1.0
+## v1.0.19
 ### RU
 - **График цен и 4-слотовая статистика (`Core/Prices.lua`, `UI/PriceChart.lua`, `UI/MainFrame.lua`, `TradeFlow.toc`):** `ns:GetItemPriceHistory(itemID, 21)` читает `Auctionator.Database.db` / `AUCTIONATOR_PRICE_DATABASE` (`h`/`l`/`a`, `SCAN_DAY_0`); `RecordPriceTimeSlot` сохраняет компактные EMA-бакеты по 4 слотам суток в `realmDB.priceTimeSlots` (лимит 400 предметов, дедуп 30 мин); `ns:GetItemPriceAnalysis` считает сигнал `±10%`, лучший/худший день недели и слот суток; `TradeFlowPriceChartFrame` рисует кривую (`CreateLine` + фолбэк-бары), ориентиры `avgPrice`/`craftCost`, закрывается вместе с `MainFrame` и обновляет локализацию при смене языка.
 - **Лимитер Снайпера по очереди и расширение сырья (`Modules/Profit/Sniper.lua`, `Modules/Profit/ProfitLog.lua`, `Core/Core.lua`, `Core/Queue.lua`):** опция `snipeLimitByQueue`, хранилище `charDB.snipeQueuePending`, 3-слойная сверка (`BAG_UPDATE_DELAYED`/`BANKFRAME_OPENED`/`PLAYERBANKSLOTS_CHANGED`, `MAIL_INBOX_UPDATE`, `AUCTION_HOUSE_SHOW` с `ScanBagsNow`); общий `ns:FindBestLearnedProducer(itemID, visited, skipSet)`, `ExpandLearnedRawReagents` и `ComputeIndirectRawNeed`; умная 5-уровневая сортировка целей в `ProfitView.lua`; удаление рудиментного `SyncSnipeShoppingList` с одноразовой очисткой `CleanupLegacySnipeShoppingList`; миграция `_migratedSnipeAutoScanOff`; сброс `confirmingAhComm = nil` в хуке `ConfirmCommoditiesPurchase`.
