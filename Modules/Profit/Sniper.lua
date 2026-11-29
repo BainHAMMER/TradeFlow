@@ -595,6 +595,18 @@ function ns:GetSnipeQueueRemaining(itemID)
 				directByItem[item.itemID] = item
 			end
 		end
+		local subcraftOutByItem = {}
+		if self.GetQueue and self.GetRecipeRecord then
+			for _, cmd in ipairs(self:GetQueue()) do
+				if cmd.isSubcraft and cmd.recipeID and (cmd.count or 0) > 0 then
+					local rec = self:GetRecipeRecord(cmd.recipeID)
+					if rec and rec.outputItemID and rec.outputItemID > 0 then
+						local outQty = cmd.count * math.max(1, rec.numMade or 1)
+						subcraftOutByItem[rec.outputItemID] = (subcraftOutByItem[rec.outputItemID] or 0) + outQty
+					end
+				end
+			end
+		end
 		snipeQueueRemCache = {
 			invRev = invRev,
 			queueRev = queueRev,
@@ -602,6 +614,7 @@ function ns:GetSnipeQueueRemaining(itemID)
 			pendRev = pendRev,
 			shopping = shopping,
 			directByItem = directByItem,
+			subcraftOutByItem = subcraftOutByItem,
 			byItem = {},
 		}
 	end
@@ -612,6 +625,7 @@ function ns:GetSnipeQueueRemaining(itemID)
 
 	local shopping = snipeQueueRemCache.shopping
 	local directEntry = snipeQueueRemCache.directByItem[itemID]
+	local subOutNeed = snipeQueueRemCache.subcraftOutByItem[itemID] or 0
 	local pending = EnsureQueuePendingDB()
 	local pendingQty = (type(pending[itemID]) == "table" and tonumber(pending[itemID].qty)) or 0
 	pendingQty = math.max(0, pendingQty)
@@ -622,6 +636,13 @@ function ns:GetSnipeQueueRemaining(itemID)
 		local excessOwned = math.max(0, ((directEntry.inBank or 0) + (directEntry.inMail or 0)) - (directEntry.missing or 0))
 		rem = directToBuy + math.max(0, indirectNeed - excessOwned)
 		toBuy = rem + pendingQty
+	elseif subOutNeed > 0 then
+		local inBank = self.GetBankCount and self:GetBankCount(itemID) or 0
+		local subNeed = math.max(0, subOutNeed - inBank)
+		local owned = GetOwnedBagAndBankCount(itemID)
+		local indNeed = math.max(0, indirectNeed - owned)
+		toBuy = math.max(subNeed, indNeed)
+		rem = math.max(0, toBuy - pendingQty)
 	else
 		local owned = GetOwnedBagAndBankCount(itemID)
 		rem = math.max(0, indirectNeed - owned - pendingQty)
@@ -1136,6 +1157,36 @@ function ns:ImportShoppingToSnipe(discountRatio)
 					added = added + 1
 				end
 			end, {}, 0)
+		end
+	end
+	-- Также добавляем полуфабрикаты из подкрафтов очереди (например, Масло черноротика при включённом авто-подкрафте)
+	if self.GetQueue and self.GetRecipeRecord then
+		for _, cmd in ipairs(self:GetQueue()) do
+			if cmd.isSubcraft and cmd.recipeID and (cmd.count or 0) > 0 then
+				local rec = self:GetRecipeRecord(cmd.recipeID)
+				local outID = rec and rec.outputItemID
+				if outID and outID > 0 and not targets[outID] and not (self.IsVendorItem and self:IsVendorItem(outID)) then
+					local mktP = (self.GetSnipeLiveMarketPrice and self:GetSnipeLiveMarketPrice(outID))
+						or (self.GetAuctionPrice and self:GetAuctionPrice(outID))
+					local craftUnit = nil
+					if self.GetRecipeEconomy then
+						local craftCost = self:GetRecipeEconomy(cmd.recipeID)
+						if craftCost and craftCost > 0 then
+							craftUnit = craftCost / math.max(1, rec.numMade or 1)
+						end
+					end
+					local baseP = mktP
+					if craftUnit and craftUnit > 0 and (not baseP or craftUnit < baseP) then
+						baseP = craftUnit
+					end
+					if baseP and baseP > 0 then
+						local maxP = math.max(1, math.floor(baseP * ratio + 0.5))
+						if self:AddSnipeTarget(outID, maxP, cmd.recipeID, true) then
+							added = added + 1
+						end
+					end
+				end
+			end
 		end
 	end
 	if added > 0 then
