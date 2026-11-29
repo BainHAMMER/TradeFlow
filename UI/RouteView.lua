@@ -70,13 +70,23 @@ function ns:CreateRouteView(parent)
 	end
 
 	-- Переключатель приоритета маршрута в правом верхнем углу (над «Затраты» / «Возврат»)
+	local ROUTE_PRIORITIES = { "speed", "profit", "self" }
 	local priorityBtn = CreateFrame("Button", nil, top, "UIPanelButtonTemplate")
 	priorityBtn:SetSize(148, 20)
 	priorityBtn:SetPoint("TOPRIGHT", -2, -1)
-	priorityBtn:SetScript("OnClick", function()
+	priorityBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	priorityBtn:SetScript("OnClick", function(_, button)
 		if ns.db and ns.db.options then
 			local cur = ns.db.options.routePriority or "speed"
-			ns.db.options.routePriority = (cur == "profit") and "speed" or "profit"
+			local step = (button == "RightButton") and -1 or 1
+			local nextPrio = ROUTE_PRIORITIES[1]
+			for i, p in ipairs(ROUTE_PRIORITIES) do
+				if p == cur then
+					nextPrio = ROUTE_PRIORITIES[((i - 1 + step) % #ROUTE_PRIORITIES) + 1]
+					break
+				end
+			end
+			ns.db.options.routePriority = nextPrio
 		end
 		ns:RefreshRouteView()
 	end)
@@ -404,7 +414,10 @@ function ns:RefreshRouteView()
 	f.cbVendorScrolls:SetChecked(opts.includeVendorRecipesInRoute ~= false)
 	f.cbOtherRecipes:SetChecked(opts.includeOtherRecipesInRoute == true)
 	local prio = opts.routePriority or "speed"
-	f.priorityBtn:SetText(prio == "profit" and L["PLANNER_PRIORITY_PROFIT"] or L["PLANNER_PRIORITY_SPEED"])
+	local prioLabel = (prio == "profit" and L["PLANNER_PRIORITY_PROFIT"])
+		or (prio == "self" and L["PLANNER_PRIORITY_SELF"])
+		or L["PLANNER_PRIORITY_SPEED"]
+	f.priorityBtn:SetText(prioLabel)
 
 	local skipCount = 0
 	local skipParts = {}
