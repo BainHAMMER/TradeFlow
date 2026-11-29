@@ -692,7 +692,7 @@ function ns:CreateMainFrame()
 	-- Кнопки переключения профессий персонажа (обычные Button; безопасный каст профессии вешается через TradeFlowSecureProfProxy на UIParent)
 	local profStartX = 142
 	f.profButtons = {}
-	for i = 1, 6 do
+	for i = 1, 8 do
 		local pb = CreateFrame("Button", nil, header, "BackdropTemplate")
 		pb:SetSize(26, 26)
 		pb:SetPoint("LEFT", header, "LEFT", profStartX + (i - 1) * 30, 0)
@@ -2247,12 +2247,18 @@ function ns:RefreshMainWindow()
 		self.currentSkillLine = profList[1].skillLine
 	end
 
+	local shownProfCount = math.min(#profList, #f.profButtons)
+	local profStep = (shownProfCount > 7 and 24) or (shownProfCount > 6 and 27) or 30
+	local profSize = (shownProfCount > 7) and 22 or 26
 	for i = 1, #f.profButtons do
 		local btn = f.profButtons[i]
 		local p = profList[i]
 		if p then
+			btn:SetSize(profSize, profSize)
+			btn:ClearAllPoints()
+			btn:SetPoint("LEFT", btn:GetParent(), "LEFT", 142 + (i - 1) * profStep, 0)
 			btn.skillLine = p.skillLine
-			btn.tex:SetTexture(p.icon or self.PROF_ICONS[p.skillLine])
+			btn.tex:SetTexture(p.icon or self.PROF_ICONS[p.skillLine] or "Interface\\Icons\\Trade_BlackSmithing")
 			if p.skillLine == self.currentSkillLine then
 				btn:SetBackdropBorderColor(1.0, 0.82, 0.20, 1)
 			else

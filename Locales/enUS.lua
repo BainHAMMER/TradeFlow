@@ -386,5 +386,12 @@ ns.Locales.en = {
 	["ENCHANT_TARGET_HINT"] = "Space - confirm enchant replace",
 	["ENCHANT_TARGET_TIP"] = "Drag an item from bags or gear here to target it.\nRight-click: reset to auto-detect.\nPress Space when the Replace Enchant prompt appears.",
 	["SEARCH_PLACEHOLDER"] = "Search recipe or reagent...",
+	["PROF_393"] = "Skinning",
+	["PROF_182"] = "Herbalism",
+	["PROF_356"] = "Fishing",
+	["PROF_755"] = "Jewelcrafting",
+	["PROF_773"] = "Inscription",
+	["PROF_776"] = "Runeforging",
+	["PROF_40"]  = "Poisons",
 }
 
