@@ -153,11 +153,27 @@ function ns:CreateRouteView(parent)
 	f.steps = {}
 	f.rows = {}
 
-	listBox:SetScript("OnMouseWheel", function(_, delta)
+	local function ScrollRouteByDelta(delta)
 		local maxOff = math.max(0, #f.steps - VISIBLE_ROWS)
 		f.offset = math.max(0, math.min(maxOff, f.offset - delta))
 		ns:RenderRouteRows()
+	end
+
+	listBox:SetScript("OnMouseWheel", function(_, delta)
+		ScrollRouteByDelta(delta)
 	end)
+
+	f.scrollBar = ns.CreateListScrollBar(listBox, {
+		onWheel = ScrollRouteByDelta,
+		onValueChanged = function(newOff)
+			local maxOff = math.max(0, #f.steps - VISIBLE_ROWS)
+			newOff = math.max(0, math.min(maxOff, newOff))
+			if newOff ~= f.offset then
+				f.offset = newOff
+				ns:RenderRouteRows()
+			end
+		end,
+	})
 
 	f.emptyLabel = listBox:CreateFontString(nil, "OVERLAY", "GameFontDisable")
 	f.emptyLabel:SetPoint("CENTER", 0, 0)
@@ -168,7 +184,7 @@ function ns:CreateRouteView(parent)
 		local row = CreateFrame("Button", nil, listBox)
 		row:SetHeight(ROW_H)
 		row:SetPoint("TOPLEFT", 4, -4 - (i - 1) * ROW_H)
-		row:SetPoint("TOPRIGHT", -6, -4 - (i - 1) * ROW_H)
+		row:SetPoint("TOPRIGHT", -16, -4 - (i - 1) * ROW_H)
 
 		row.bg = row:CreateTexture(nil, "BACKGROUND")
 		row.bg:SetAllPoints()
@@ -301,6 +317,9 @@ function ns:RenderRouteRows()
 		return
 	end
 	local steps = f.steps or {}
+	if f.scrollBar then
+		f.scrollBar:Sync(#steps, VISIBLE_ROWS, f.offset)
+	end
 	f.emptyLabel:SetShown(#steps == 0)
 
 	for i = 1, VISIBLE_ROWS do

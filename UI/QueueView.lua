@@ -96,12 +96,29 @@ function ns:CreateQueueAndShoppingView(parent)
 	f.offset = 0
 	f.rows = {}
 
-	listBox:SetScript("OnMouseWheel", function(_, delta)
+	local function ScrollQueueByDelta(delta)
 		local count = (f.activeMode == "queue") and #ns:GetQueue() or #(f.shoppingCache or {})
 		local maxOff = math.max(0, count - VISIBLE_ROWS)
 		f.offset = math.max(0, math.min(maxOff, f.offset - delta))
 		ns:RenderQueueOrShoppingRows()
+	end
+
+	listBox:SetScript("OnMouseWheel", function(_, delta)
+		ScrollQueueByDelta(delta)
 	end)
+
+	f.scrollBar = ns.CreateListScrollBar(listBox, {
+		onWheel = ScrollQueueByDelta,
+		onValueChanged = function(newOff)
+			local count = (f.activeMode == "queue") and #ns:GetQueue() or #(f.shoppingCache or {})
+			local maxOff = math.max(0, count - VISIBLE_ROWS)
+			newOff = math.max(0, math.min(maxOff, newOff))
+			if newOff ~= f.offset then
+				f.offset = newOff
+				ns:RenderQueueOrShoppingRows()
+			end
+		end,
+	})
 
 	f.emptyLabel = listBox:CreateFontString(nil, "OVERLAY", "GameFontDisable")
 	f.emptyLabel:SetPoint("CENTER", 0, 0)
@@ -111,7 +128,7 @@ function ns:CreateQueueAndShoppingView(parent)
 		local row = CreateFrame("Button", nil, listBox)
 		row:SetHeight(ROW_H)
 		row:SetPoint("TOPLEFT", 4, -4 - (i - 1) * ROW_H)
-		row:SetPoint("TOPRIGHT", -6, -4 - (i - 1) * ROW_H)
+		row:SetPoint("TOPRIGHT", -16, -4 - (i - 1) * ROW_H)
 
 		row.bg = row:CreateTexture(nil, "BACKGROUND")
 		row.bg:SetAllPoints()
@@ -326,6 +343,9 @@ function ns:RenderQueueOrShoppingRows()
 
 	if f.activeMode == "queue" then
 		local queue = self:GetQueue()
+		if f.scrollBar then
+			f.scrollBar:Sync(#queue, VISIBLE_ROWS, f.offset)
+		end
 		f.emptyLabel:SetText(L["QUEUE_EMPTY"])
 		f.emptyLabel:SetShown(#queue == 0)
 
@@ -398,6 +418,9 @@ function ns:RenderQueueOrShoppingRows()
 		end
 	else
 		local list = f.shoppingCache or {}
+		if f.scrollBar then
+			f.scrollBar:Sync(#list, VISIBLE_ROWS, f.offset)
+		end
 		f.emptyLabel:SetText(f.shoppingBankOnly and L["SHOPPING_ONLY_BANK"] or L["SHOPPING_EMPTY"])
 		f.emptyLabel:SetShown(#list == 0)
 
@@ -598,6 +621,21 @@ function ns:RefreshQueueAndShoppingView()
 		if f.queueTotal then
 			f.queueTotal:Hide()
 		end
+		local leftMostBtn = (hasVendorMatches and f.buyVendorBtn)
+			or (hasBankMatches and not hasVendorMatches and f.withdrawBankBtn)
+			or (hasTrainerMatches and not hasVendorMatches and not hasBankMatches and f.learnTrainerBtn)
+			or (f.syncAtrBtn and f.syncAtrBtn:IsShown() and f.syncAtrBtn)
+			or (f.searchAHBtn and f.searchAHBtn:IsShown() and f.searchAHBtn)
+			or nil
+		f.shopTotal:ClearAllPoints()
+		f.shopTotal:SetPoint("BOTTOMLEFT", 10, 11)
+		if leftMostBtn then
+			f.shopTotal:SetPoint("RIGHT", leftMostBtn, "LEFT", -6, 0)
+		else
+			f.shopTotal:SetPoint("RIGHT", -10, 0)
+		end
+		f.shopTotal:SetJustifyH("LEFT")
+		f.shopTotal:SetWordWrap(false)
 		f.shopTotal:SetText(string.format(L["SHOPPING_TOTAL"], ns.FormatMoney(totalShopCost)))
 	end
 

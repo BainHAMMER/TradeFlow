@@ -1564,13 +1564,22 @@ function ns:CreateDetailsView(parent)
 	plusBtn:SetPoint("LEFT", qtyBox, "RIGHT", 4, 0)
 	plusBtn:SetText("+")
 
-	minusBtn:SetScript("OnClick", function()
-		local v = math.max(1, (tonumber(qtyBox:GetText()) or 1) - 1)
+	local function AdjustQty(delta)
+		local step = (IsShiftKeyDown and IsShiftKeyDown()) and (delta * 5) or delta
+		local v = math.max(1, math.min(999, (tonumber(qtyBox:GetText()) or 1) + step))
 		qtyBox:SetText(tostring(v))
+	end
+
+	qtyBox:EnableMouseWheel(true)
+	qtyBox:SetScript("OnMouseWheel", function(_, delta)
+		AdjustQty(delta > 0 and 1 or -1)
+	end)
+
+	minusBtn:SetScript("OnClick", function()
+		AdjustQty(-1)
 	end)
 	plusBtn:SetScript("OnClick", function()
-		local v = math.min(999, (tonumber(qtyBox:GetText()) or 1) + 1)
-		qtyBox:SetText(tostring(v))
+		AdjustQty(1)
 	end)
 
 	local queueBtn = CreateFrame("Button", nil, d, "UIPanelButtonTemplate")
