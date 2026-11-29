@@ -177,6 +177,7 @@ function ProfitMod:CreateView(parent)
 		ProfitMod:OnRefresh()
 	end)
 	f.channelBtn = channelBtn
+	ns.AttachTooltip(channelBtn, function(self) return self:GetText() end, L["PROFIT_CHANNEL_TIP"])
 
 	local sortBtn = CreateFrame("Button", nil, top, "UIPanelButtonTemplate")
 	sortBtn:SetSize(116, 20)
@@ -190,6 +191,7 @@ function ProfitMod:CreateView(parent)
 		ProfitMod:OnRefresh()
 	end)
 	f.sortBtn = sortBtn
+	ns.AttachTooltip(sortBtn, function(self) return self:GetText() end, L["PROFIT_SORT_TIP"])
 
 	local function MakeCheck(label, optKey, xAnchor, relativeTo, widthHit, tipText)
 		local cb = ns.CreateCheckButton(top, {
@@ -210,7 +212,7 @@ function ProfitMod:CreateView(parent)
 		return cb
 	end
 
-	f.cbOwned = MakeCheck(L["PROFIT_ONLY_OWNED"], "profitOnlyOwned", 6, sortBtn, 78)
+	f.cbOwned = MakeCheck(L["PROFIT_ONLY_OWNED"], "profitOnlyOwned", 6, sortBtn, 78, L["PROFIT_ONLY_OWNED_TIP"])
 
 	local profBtn = CreateFrame("Button", nil, top, "UIPanelButtonTemplate")
 	profBtn:SetSize(160, 20)
@@ -226,6 +228,7 @@ function ProfitMod:CreateView(parent)
 		ProfitMod:OnRefresh()
 	end)
 	f.profBtn = profBtn
+	ns.AttachTooltip(profBtn, function(self) return self:GetText() end, L["PROFIT_PROF_TIP"])
 
 	local freshBtn = CreateFrame("Button", nil, top, "UIPanelButtonTemplate")
 	freshBtn:SetSize(116, 20)
@@ -239,6 +242,7 @@ function ProfitMod:CreateView(parent)
 		ProfitMod:OnRefresh()
 	end)
 	f.freshBtn = freshBtn
+	ns.AttachTooltip(freshBtn, function(self) return self:GetText() end, L["PROFIT_FRESH_TIP"])
 
 	local countText = top:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	countText:SetPoint("TOPRIGHT", -2, -28)
@@ -265,6 +269,7 @@ function ProfitMod:CreateView(parent)
 	importShopBtn:SetSize(116, 20)
 	importShopBtn:SetPoint("TOPLEFT", 0, 0)
 	importShopBtn:SetText(L["SNIPE_IMPORT_SHOP"])
+	ns.AttachTooltip(importShopBtn, L["SNIPE_IMPORT_SHOP"], L["SNIPE_IMPORT_SHOP_TIP"])
 	importShopBtn:SetScript("OnClick", function()
 		if ns.ImportShoppingToSnipe then
 			ns:ImportShoppingToSnipe()
@@ -311,6 +316,7 @@ function ProfitMod:CreateView(parent)
 	clearSnipeBtn:SetSize(72, 20)
 	clearSnipeBtn:SetPoint("LEFT", repriceBtn, "RIGHT", 4, 0)
 	clearSnipeBtn:SetText(L["QUEUE_CLEAR"])
+	ns.AttachTooltip(clearSnipeBtn, L["QUEUE_CLEAR"], L["SNIPE_CLEAR_TIP"])
 	clearSnipeBtn:SetScript("OnClick", function()
 		if ns.ClearSnipeTargets then
 			ns:ClearSnipeTargets()
@@ -537,6 +543,7 @@ function ProfitMod:CreateView(parent)
 		f.offset = 0
 		ProfitMod:OnRefresh()
 	end)
+	ns.AttachTooltip(periodBtn, function(self) return self:GetText() end, L["PROFIT_LOG_PERIOD_TIP"])
 	f.periodBtn = periodBtn
 
 	local logSummaryText = logTop:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -800,6 +807,7 @@ function ProfitMod:CreateView(parent)
 		row.findBtn:SetSize(32, 20)
 		row.findBtn:SetPoint("RIGHT", row.delBtn, "LEFT", -2, 0)
 		row.findBtn:SetText(L["SNIPE_FIND_SHORT"])
+		ns.AttachTooltip(row.findBtn, L["SNIPE_FIND_SHORT"], L["SNIPE_FIND_TIP"])
 		row.findBtn:SetScript("OnClick", function()
 			local e = row.entryData
 			if e and e.itemID and ns.SearchSnipeTargetsOnAH then
@@ -959,7 +967,10 @@ function ProfitMod:CreateView(parent)
 				return
 			end
 			if f.subMode == "sniper" and e.itemID and ns.ShowItemTooltip then
-				ns:ShowItemTooltip(self, e.itemID)
+				ns:ShowItemTooltip(self, e.itemID, function(tt)
+					tt:AddLine(" ")
+					tt:AddLine(L["HINT_SNIPE_CLICKS"], 0.65, 0.90, 0.65, true)
+				end)
 				return
 			end
 			if e.recipeID and ns.ShowRecipeTooltip then
@@ -1004,6 +1015,9 @@ function ProfitMod:CreateView(parent)
 							GameTooltip:AddLine(" ")
 						end
 						GameTooltip:AddLine(string.format(L["PROFIT_ALT_TOOLTIP"], e.ownerName), 0.4, 0.8, 1)
+					end
+					if f.subMode == "profit" then
+						GameTooltip:AddLine(L["HINT_PROFIT_CLICKS"], 0.65, 0.90, 0.65, true)
 					end
 					GameTooltip:Show()
 				end

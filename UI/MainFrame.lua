@@ -925,6 +925,8 @@ function ns:CreateMainFrame()
 		item.text:SetPoint("RIGHT", -6, 0)
 		item.text:SetJustifyH("LEFT")
 		item.modeKey = m.key
+		item.labelKey = m.labelKey
+		ns.AttachTooltip(item, function() return L[m.labelKey] end, function() return L[m.labelKey .. "_TIP"] end, "ANCHOR_RIGHT")
 		item:SetScript("OnClick", function(self)
 			ns.db.options.sortMode = self.modeKey
 			UpdateSortButtonLabel()
@@ -934,6 +936,24 @@ function ns:CreateMainFrame()
 		end)
 		sortMenuButtons[i] = item
 	end
+
+	ns.AttachTooltip(sortBtn,
+		function()
+			local cur = (ns.db and ns.db.options and ns.db.options.sortMode) or "difficulty"
+			for _, m in ipairs(SORT_MODES) do
+				if m.key == cur then return L[m.labelKey] end
+			end
+			return L["SORT_DIFFICULTY"]
+		end,
+		function()
+			local cur = (ns.db and ns.db.options and ns.db.options.sortMode) or "difficulty"
+			for _, m in ipairs(SORT_MODES) do
+				if m.key == cur then return L[m.labelKey .. "_TIP"] end
+			end
+			return L["SORT_DIFFICULTY_TIP"]
+		end,
+		"ANCHOR_TOP"
+	)
 
 	local function RefreshSortMenuHighlight()
 		local cur = (ns.db and ns.db.options and ns.db.options.sortMode) or "difficulty"
@@ -961,11 +981,13 @@ function ns:CreateMainFrame()
 	f.sortBtn = sortBtn
 	UpdateSortButtonLabel()
 
-	local function CreateFilterCheck(label, optKey, xOff, maxHitWidth)
+	local function CreateFilterCheck(label, optKey, xOff, maxHitWidth, tipText)
 		local cb = ns.CreateCheckButton(leftPane, {
 			label = label,
 			textGap = 1,
 			maxHitWidth = maxHitWidth or 115,
+			tooltipTitle = tipText and label or nil,
+			tooltipText = tipText,
 			onClick = function(self)
 				ns.db.options[optKey] = self:GetChecked() and true or false
 				if ns.pinnedRecipeBySkill and ns.currentSkillLine then
@@ -979,9 +1001,9 @@ function ns:CreateMainFrame()
 		return cb
 	end
 
-	f.cbCraftable = CreateFilterCheck(L["FILTER_CRAFTABLE"], "filterCraftable", 8, 105)
-	f.cbSkillUp   = CreateFilterCheck(L["FILTER_SKILLUP"], "filterSkillUp", 136, 125)
-	f.cbUnlearned = CreateFilterCheck(L["FILTER_UNLEARNED"], "showUnlearned", 285, 130)
+	f.cbCraftable = CreateFilterCheck(L["FILTER_CRAFTABLE"], "filterCraftable", 8, 105, L["FILTER_CRAFTABLE_TIP"])
+	f.cbSkillUp   = CreateFilterCheck(L["FILTER_SKILLUP"], "filterSkillUp", 136, 125, L["FILTER_SKILLUP_TIP"])
+	f.cbUnlearned = CreateFilterCheck(L["FILTER_UNLEARNED"], "showUnlearned", 285, 130, L["FILTER_UNLEARNED_TIP"])
 
 	local recipeListBox = CreateFrame("Frame", nil, leftPane, "BackdropTemplate")
 	recipeListBox:SetPoint("TOPLEFT", 8, -58)
@@ -1581,11 +1603,15 @@ function ns:CreateDetailsView(parent)
 	plusBtn:SetScript("OnClick", function()
 		AdjustQty(1)
 	end)
+	ns.AttachTooltip(minusBtn, nil, L["QTY_CONTROL_TIP"])
+	ns.AttachTooltip(qtyBox, nil, L["QTY_CONTROL_TIP"])
+	ns.AttachTooltip(plusBtn, nil, L["QTY_CONTROL_TIP"])
 
 	local queueBtn = CreateFrame("Button", nil, d, "UIPanelButtonTemplate")
 	queueBtn:SetSize(115, 24)
 	queueBtn:SetPoint("LEFT", plusBtn, "RIGHT", 8, 0)
 	queueBtn:SetText(L["BTN_QUEUE_ADD"])
+	ns.AttachTooltip(queueBtn, L["BTN_QUEUE_ADD"], L["BTN_QUEUE_ADD_TIP"])
 	queueBtn:SetScript("OnClick", function()
 		local rID = d.currentRecipeID
 		if rID then
@@ -1598,6 +1624,7 @@ function ns:CreateDetailsView(parent)
 	queueAllBtn:SetSize(125, 24)
 	queueAllBtn:SetPoint("LEFT", queueBtn, "RIGHT", 6, 0)
 	queueAllBtn:SetText(L["BTN_QUEUE_ALL"])
+	ns.AttachTooltip(queueAllBtn, L["BTN_QUEUE_ALL"], L["BTN_QUEUE_ALL_TIP"])
 	queueAllBtn:SetScript("OnClick", function()
 		local rID = d.currentRecipeID
 		if rID then
@@ -1615,6 +1642,7 @@ function ns:CreateDetailsView(parent)
 			end
 		end
 	end)
+	d.queueAllBtn = queueAllBtn
 
 	local craftNowBtn = CreateFrame("Button", nil, d, "UIPanelButtonTemplate")
 	craftNowBtn:SetSize(115, 24)
@@ -1622,8 +1650,17 @@ function ns:CreateDetailsView(parent)
 	craftNowBtn:SetText(L["BTN_CRAFT_NOW"])
 	craftNowBtn:RegisterForClicks("AnyUp")
 	craftNowBtn:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:SetText(self:GetText() or L["BTN_CRAFT_NOW"], 1, 0.82, 0)
+		GameTooltip:AddLine(L["BTN_CRAFT_NOW_TIP"], 0.9, 0.9, 0.9, true)
+		GameTooltip:Show()
 		if self.pendingSkillLine then
 			ns:AttachSecureProfProxy(self, self.pendingSkillLine)
+		end
+	end)
+	craftNowBtn:SetScript("OnLeave", function(self)
+		if not ns:IsSecureProfProxyOwner(self) then
+			GameTooltip_Hide()
 		end
 	end)
 	craftNowBtn:SetScript("OnClick", function(self)
@@ -1932,6 +1969,18 @@ function ns:RefreshDetailsView()
 		costPerSkillUp = metrics.costPerSkillUp,
 	})
 	local canCraft = metrics.learned and (self:GetRecipeCraftCounts(recipeID) > 0) and (cdRem <= 0)
+	if d.queueAllBtn then
+		local remAll = self.GetRemainingCraftableCount and self:GetRemainingCraftableCount(recipeID, false) or nil
+		if not remAll then
+			local dr, wc, wv = self:GetRecipeCraftCounts(recipeID)
+			remAll = math.max(dr or 0, wc or 0, wv or 0)
+		end
+		if remAll and remAll > 0 then
+			d.queueAllBtn:SetText(string.format(L["BTN_QUEUE_ALL_FMT"], remAll))
+		else
+			d.queueAllBtn:SetText(L["BTN_QUEUE_ALL"])
+		end
+	end
 	local recipeSL = (rec and rec.skillLine) or self.currentSkillLine
 	local activeClientSL = self.GetActiveClientSkillLine and self:GetActiveClientSkillLine() or nil
 	local needSwitch = canCraft and recipeSL and (activeClientSL ~= recipeSL)

@@ -80,6 +80,7 @@ function ns:CreateRouteView(parent)
 		end
 		ns:RefreshRouteView()
 	end)
+	ns.AttachTooltip(priorityBtn, function(self) return self:GetText() end, L["PLANNER_PRIORITY_TIP"])
 	f.priorityBtn = priorityBtn
 
 	-- Источники неизученных рецептов в две компактные строки слева (на уровне Затрат/Возврата)
@@ -122,6 +123,7 @@ function ns:CreateRouteView(parent)
 		end
 		ns:RefreshRouteView()
 	end)
+	ns.AttachTooltip(resetSkips, function(self) return self:GetText() end, L["PLANNER_RESET_SKIPS_TIP"])
 	f.resetSkipsBtn = resetSkips
 
 	-- Отдельные поля справа под приоритетом: 1) Затраты и 2) Расчётный возврат
@@ -285,6 +287,7 @@ function ns:CreateRouteView(parent)
 	queueUntilBtn:SetSize(165, 24)
 	queueUntilBtn:SetPoint("BOTTOMLEFT", 8, 5)
 	queueUntilBtn:SetText(L["PLANNER_QUEUE_UNTIL_TRAIN"])
+	ns.AttachTooltip(queueUntilBtn, L["PLANNER_QUEUE_UNTIL_TRAIN"], L["PLANNER_QUEUE_TRAINER_TIP"])
 	queueUntilBtn:SetScript("OnClick", function()
 		for _, st in ipairs(f.steps) do
 			if st.kind ~= "craft" or st.needsLearn then
@@ -299,6 +302,7 @@ function ns:CreateRouteView(parent)
 	queueAllBtn:SetSize(175, 24)
 	queueAllBtn:SetPoint("BOTTOMRIGHT", -8, 5)
 	queueAllBtn:SetText(L["PLANNER_QUEUE_ALL"])
+	ns.AttachTooltip(queueAllBtn, L["PLANNER_QUEUE_ALL"], L["PLANNER_QUEUE_ALL_TIP"])
 	queueAllBtn:SetScript("OnClick", function()
 		for _, st in ipairs(f.steps) do
 			if st.kind == "craft" and st.recipeID then

@@ -437,6 +437,28 @@ function ns.CreateListScrollBar(listBox, opts)
 	return sb
 end
 
+function ns.AttachTooltip(frame, titleOrFn, bodyOrFn, anchor)
+	if not frame then
+		return
+	end
+	frame:SetScript("OnEnter", function(self)
+		local title = type(titleOrFn) == "function" and titleOrFn(self) or titleOrFn
+		local body = type(bodyOrFn) == "function" and bodyOrFn(self) or bodyOrFn
+		if not title and not body then
+			return
+		end
+		GameTooltip:SetOwner(self, anchor or "ANCHOR_TOP")
+		if title then
+			GameTooltip:SetText(title, 1, 0.82, 0)
+		end
+		if body then
+			GameTooltip:AddLine(body, 0.9, 0.9, 0.9, true)
+		end
+		GameTooltip:Show()
+	end)
+	frame:SetScript("OnLeave", GameTooltip_Hide)
+end
+
 -- Базовый кулдаун рецепта в секундах (0 если нет КД), по данным клиента
 function ns:GetRecipeBaseCooldown(recipeID)
 	if not recipeID or recipeID <= 0 then
