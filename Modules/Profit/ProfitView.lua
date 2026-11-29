@@ -216,7 +216,6 @@ function ProfitMod:CreateView(parent)
 	end
 
 	f.cbOwned = MakeCheck(L["PROFIT_ONLY_OWNED"], "profitOnlyOwned", 6, sortBtn, 78)
-	f.cbAlts = MakeCheck(L["PROFIT_INCLUDE_ALTS"], "profitIncludeAlts", 80, f.cbOwned, 64)
 
 	local profBtn = CreateFrame("Button", nil, top, "UIPanelButtonTemplate")
 	profBtn:SetSize(160, 20)
@@ -1439,7 +1438,6 @@ function ProfitMod:OnRefresh()
 	end
 	f.freshBtn:SetText(filters.freshOnly and L["PROFIT_FRESH_ON"] or L["PROFIT_FRESH_OFF"])
 	f.cbOwned:SetChecked(filters.onlyOwned)
-	f.cbAlts:SetChecked(filters.includeAlts)
 	f.cbSrcTrainer:SetChecked(filters.includeTrainer)
 	f.cbSrcVendor:SetChecked(filters.includeVendor)
 	f.cbSrcOther:SetChecked(filters.includeOther)

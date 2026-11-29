@@ -260,9 +260,6 @@ function ns:ApplyWindowLayout(keepTopRight)
 	if f.rankBar then
 		f.rankBar:SetShown(not compact)
 	end
-	if f.cbVendor then
-		f.cbVendor:SetShown(not compact)
-	end
 	if f.blizzBtn then
 		f.blizzBtn:SetShown(not compact)
 	end
@@ -743,24 +740,6 @@ function ns:CreateMainFrame()
 	rankBar.text = rankBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	rankBar.text:SetPoint("CENTER", 0, 0)
 	f.rankBar = rankBar
-
-	-- Глобальная галка учёта продажи торговцу (для списка рецептов, деталей и калькулятора)
-	local cbVendor = CreateFrame("CheckButton", nil, header, "UICheckButtonTemplate")
-	cbVendor:SetSize(20, 20)
-	cbVendor:SetPoint("LEFT", rankBar, "RIGHT", 10, 0)
-	cbVendor.text = cbVendor:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	cbVendor.text:SetPoint("LEFT", cbVendor, "RIGHT", 2, 0)
-	cbVendor.text:SetText(L["PLANNER_DEDUCT_VENDOR"])
-	cbVendor:SetHitRectInsets(0, -115, 0, 0)
-	cbVendor:SetScript("OnClick", function(self)
-		ns.db.options.deductVendorInRoute = self:GetChecked() and true or false
-		if ns.InvalidatePrices then
-			ns:InvalidatePrices()
-		else
-			ns:RefreshMainWindow()
-		end
-	end)
-	f.cbVendor = cbVendor
 
 	local closeBtn = CreateFrame("Button", nil, header, "UIPanelCloseButton")
 	closeBtn:SetPoint("RIGHT", -2, 0)
@@ -1364,18 +1343,6 @@ function ns:CreateDetailsView(parent)
 		d.econRows[i] = { label = l, value = v }
 	end
 
-	-- Галочка авто-разворачивания промежуточных крафтов
-	local cbSub = CreateFrame("CheckButton", nil, d, "UICheckButtonTemplate")
-	cbSub:SetSize(20, 20)
-	cbSub:SetPoint("BOTTOMLEFT", 8, 30)
-	cbSub.text = cbSub:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	cbSub.text:SetPoint("LEFT", cbSub, "RIGHT", 2, 0)
-	cbSub.text:SetText(L["AUTO_SUBCRAFTS"])
-	cbSub:SetScript("OnClick", function(self)
-		ns.db.options.autoSubcrafts = self:GetChecked() and true or false
-	end)
-	d.cbAutoSub = cbSub
-
 	local tomtomBtn = CreateFrame("Button", nil, d, "UIPanelButtonTemplate")
 	tomtomBtn:SetSize(66, 18)
 	tomtomBtn:SetPoint("TOPRIGHT", -8, -203)
@@ -1665,7 +1632,6 @@ function ns:RefreshDetailsView()
 	local sl = self.currentSkillLine
 	local recipeID = sl and self.selectedRecipeBySkill[sl]
 	d.currentRecipeID = recipeID
-	d.cbAutoSub:SetChecked(self.db.options.autoSubcrafts ~= false)
 
 	if not recipeID then
 		d.outBtn.recipeID = nil
@@ -2257,9 +2223,6 @@ function ns:RefreshMainWindow()
 	f.rankBar:SetValue(rank)
 	f.rankBar.text:SetText(string.format("%s  %d / %d", profName, rank, maxRank))
 	f.langBtn:SetText(self.lang == "ru" and "RU" or "EN")
-	if f.cbVendor then
-		f.cbVendor:SetChecked(self.db.options.deductVendorInRoute ~= false)
-	end
 	self:ApplyUIScale()
 	self:ApplyWindowLayout(false)
 	local opts = (self.db and self.db.options) or {}
@@ -2446,10 +2409,13 @@ end
 function ns:ToggleSettingsFrame()
 	if not self.settingsFrame then
 		local opts = {
-			{ key = "includeDisenchant", label = L["OPT_INCLUDE_DE"],    tip = L["OPT_INCLUDE_DE_TIP"],    defaultTrue = true,  invalidatePrices = true },
-			{ key = "tooltipExtraInfo",  label = L["OPT_TOOLTIP_EXTRA"], tip = L["OPT_TOOLTIP_EXTRA_TIP"], defaultTrue = false, invalidatePrices = false },
-			{ key = "groupByCategory",   label = L["GROUP_BY_CATEGORY"], tip = L["OPT_GROUP_CAT_TIP"],     defaultTrue = false, invalidatePrices = false },
-			{ key = "checkAuctionStock", label = L["OPT_AH_STOCK"],      tip = L["OPT_AH_STOCK_TIP"],      defaultTrue = false, invalidatePrices = false },
+			{ key = "deductVendorInRoute", label = L["PLANNER_DEDUCT_VENDOR"], tip = L["OPT_DEDUCT_VENDOR_TIP"], defaultTrue = true,  invalidatePrices = true },
+			{ key = "autoSubcrafts",       label = L["AUTO_SUBCRAFTS"],        tip = L["OPT_AUTO_SUBCRAFTS_TIP"], defaultTrue = true,  invalidatePrices = false },
+			{ key = "includeDisenchant",   label = L["OPT_INCLUDE_DE"],        tip = L["OPT_INCLUDE_DE_TIP"],     defaultTrue = true,  invalidatePrices = true },
+			{ key = "profitIncludeAlts",   label = L["OPT_INCLUDE_ALTS"],      tip = L["OPT_INCLUDE_ALTS_TIP"],   defaultTrue = false, invalidatePrices = false },
+			{ key = "tooltipExtraInfo",    label = L["OPT_TOOLTIP_EXTRA"],     tip = L["OPT_TOOLTIP_EXTRA_TIP"],  defaultTrue = false, invalidatePrices = false },
+			{ key = "groupByCategory",     label = L["GROUP_BY_CATEGORY"],     tip = L["OPT_GROUP_CAT_TIP"],      defaultTrue = false, invalidatePrices = false },
+			{ key = "checkAuctionStock",   label = L["OPT_AH_STOCK"],          tip = L["OPT_AH_STOCK_TIP"],       defaultTrue = false, invalidatePrices = false },
 		}
 		for _, mSpec in ipairs((self.GetModuleSettingsSpecs and self:GetModuleSettingsSpecs()) or {}) do
 			opts[#opts + 1] = mSpec
@@ -2491,6 +2457,9 @@ function ns:ToggleSettingsFrame()
 					ns:SetModuleEnabled(o.moduleId, checked)
 				else
 					ns.db.options[o.key] = checked
+					if o.key == "autoSubcrafts" and checked and ns.ReconcileQueueSubcrafts then
+						ns:ReconcileQueueSubcrafts()
+					end
 					if o.invalidatePrices and ns.InvalidatePrices then
 						ns:InvalidatePrices()
 					elseif ns.RefreshMainWindow then
