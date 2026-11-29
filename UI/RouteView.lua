@@ -88,32 +88,18 @@ function ns:CreateRouteView(parent)
 	sourcesLbl:SetText(L["PLANNER_SOURCES_LABEL"])
 
 	local function MakeCheck(label, optKey, fallbackHitW, tipText)
-		local cb = CreateFrame("CheckButton", nil, top, "UICheckButtonTemplate")
-		cb:SetSize(20, 20)
-		cb.text = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		cb.text:SetPoint("LEFT", cb, "RIGHT", 2, 0)
-		cb.text:SetText(label)
-		local w = math.ceil((cb.text.GetStringWidth and cb.text:GetStringWidth()) or 0)
-		if w < 20 then
-			w = fallbackHitW or 60
-		end
-		cb:SetHitRectInsets(0, -(w + 4), 0, 0)
-		cb:SetScript("OnClick", function(self)
-			if ns.db and ns.db.options then
-				ns.db.options[optKey] = self:GetChecked() and true or false
-			end
-			ns:RefreshRouteView()
-		end)
-		if tipText then
-			cb:SetScript("OnEnter", function(self)
-				GameTooltip:SetOwner(self, "ANCHOR_TOP")
-				GameTooltip:SetText(label, 1, 0.82, 0)
-				GameTooltip:AddLine(tipText, 1, 1, 1, true)
-				GameTooltip:Show()
-			end)
-			cb:SetScript("OnLeave", GameTooltip_Hide)
-		end
-		return cb
+		return ns.CreateCheckButton(top, {
+			label = label,
+			maxHitWidth = fallbackHitW and math.max(fallbackHitW, 140) or nil,
+			tooltipTitle = tipText and label or nil,
+			tooltipText = tipText,
+			onClick = function(self)
+				if ns.db and ns.db.options then
+					ns.db.options[optKey] = self:GetChecked() and true or false
+				end
+				ns:RefreshRouteView()
+			end,
+		})
 	end
 
 	f.cbTrainer = MakeCheck(L["PLANNER_INCLUDE_TRAINER"], "includeTrainerInRoute", 62, L["PLANNER_INCLUDE_TRAINER_TIP"])
@@ -160,14 +146,7 @@ function ns:CreateRouteView(parent)
 	local listBox = CreateFrame("Frame", nil, f, "BackdropTemplate")
 	listBox:SetPoint("TOPLEFT", 8, -72)
 	listBox:SetPoint("BOTTOMRIGHT", -8, 34)
-	listBox:SetBackdrop({
-		bgFile = "Interface\\Buttons\\WHITE8X8",
-		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-		tile = true, tileSize = 16, edgeSize = 10,
-		insets = { left = 2, right = 2, top = 2, bottom = 2 },
-	})
-	listBox:SetBackdropColor(0.05, 0.05, 0.05, 0.85)
-	listBox:SetBackdropBorderColor(0.42, 0.35, 0.22, 0.9)
+	ns.StylePanel(listBox, 0.05, 0.05, 0.05, 0.85, 0.42, 0.35, 0.22, 0.9)
 	listBox:EnableMouseWheel(true)
 
 	f.offset = 0

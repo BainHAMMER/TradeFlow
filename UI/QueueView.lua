@@ -90,14 +90,7 @@ function ns:CreateQueueAndShoppingView(parent)
 	local listBox = CreateFrame("Frame", nil, f, "BackdropTemplate")
 	listBox:SetPoint("TOPLEFT", 8, -32)
 	listBox:SetPoint("BOTTOMRIGHT", -8, 34)
-	listBox:SetBackdrop({
-		bgFile = "Interface\\Buttons\\WHITE8X8",
-		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-		tile = true, tileSize = 16, edgeSize = 10,
-		insets = { left = 2, right = 2, top = 2, bottom = 2 },
-	})
-	listBox:SetBackdropColor(0.05, 0.05, 0.05, 0.85)
-	listBox:SetBackdropBorderColor(0.42, 0.35, 0.22, 0.9)
+	ns.StylePanel(listBox, 0.05, 0.05, 0.05, 0.85, 0.42, 0.35, 0.22, 0.9)
 	listBox:EnableMouseWheel(true)
 
 	f.offset = 0

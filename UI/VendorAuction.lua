@@ -15,10 +15,37 @@ local vendorBar = nil
 local bankBar = nil
 local trainerBar = nil
 
-local function IsAuctionHouseOpen()
-	return (AuctionHouseFrame and AuctionHouseFrame:IsShown())
-		or (AuctionFrame and AuctionFrame:IsShown())
-		or false
+local IsAuctionHouseOpen = ns.IsAuctionHouseOpen
+local GetMerchantSlotItemID = ns.GetMerchantSlotItemID
+local GetMerchantSlotInfo = ns.GetMerchantSlotInfo
+
+local function CreateAttachedBar(name, parent, borderR, borderG, borderB, btnWidth, onClick, onEnter)
+	local bar = CreateFrame("Frame", name, parent, "BackdropTemplate")
+	bar:SetHeight(38)
+	if parent then
+		bar:SetPoint("TOPLEFT", parent, "BOTTOMLEFT", 0, -2)
+		bar:SetPoint("TOPRIGHT", parent, "BOTTOMRIGHT", 0, -2)
+	end
+	bar:SetFrameStrata("DIALOG")
+	bar:SetToplevel(true)
+	bar:SetClampedToScreen(true)
+	ns.StylePanel(bar, 0.08, 0.07, 0.05, 0.96, borderR, borderG, borderB, 1)
+
+	bar.label = bar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	bar.label:SetPoint("LEFT", 10, 0)
+	bar.label:SetPoint("RIGHT", -(btnWidth + 10), 0)
+	bar.label:SetJustifyH("LEFT")
+	bar.label:SetWordWrap(false)
+
+	bar.btn = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
+	bar.btn:SetSize(btnWidth, 24)
+	bar.btn:SetPoint("RIGHT", -8, 0)
+	bar.btn:SetScript("OnClick", onClick)
+	bar.btn:SetScript("OnEnter", onEnter)
+	bar.btn:SetScript("OnLeave", function()
+		GameTooltip:Hide()
+	end)
+	return bar
 end
 
 local function IsPlayerCasting()
@@ -220,38 +247,6 @@ end
 -------------------------------------------------------------------------------
 -- Панель и кнопка «Докупить по списку» у торговца (MERCHANT_SHOW / C_MerchantFrame)
 -------------------------------------------------------------------------------
-local function GetMerchantSlotItemID(slot)
-	if GetMerchantItemID then
-		local id = GetMerchantItemID(slot)
-		if id and id > 0 then
-			return id
-		end
-	end
-	if GetMerchantItemLink then
-		local link = GetMerchantItemLink(slot)
-		local id = link and tonumber(link:match("item:(%d+)"))
-		if id and id > 0 then
-			return id
-		end
-	end
-	return nil
-end
-
-local function GetMerchantSlotInfo(slot)
-	if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
-		local info = C_MerchantFrame.GetItemInfo(slot)
-		if info then
-			local canBuy = (info.isPurchasable ~= false) and not info.hasExtendedCost
-			return info.price or 0, math.max(1, info.stackCount or 1), info.numAvailable or -1, canBuy
-		end
-	elseif GetMerchantItemInfo then
-		local _, _, price, stackSize, numAvailable, isPurchasable, _, extendedCost = GetMerchantItemInfo(slot)
-		local canBuy = (isPurchasable ~= false) and not extendedCost
-		return price or 0, math.max(1, stackSize or 1), numAvailable or -1, canBuy
-	end
-	return nil
-end
-
 local function CollectMerchantMatches()
 	if not (MerchantFrame and MerchantFrame:IsShown() and GetMerchantNumItems) then
 		return {}, 0
@@ -526,51 +521,23 @@ function ns:RefreshVendorBar()
 	end
 
 	if not vendorBar then
-		vendorBar = CreateFrame("Frame", "TradeFlowVendorBar", MerchantFrame, "BackdropTemplate")
-		vendorBar:SetHeight(38)
-		vendorBar:SetPoint("TOPLEFT", MerchantFrame, "BOTTOMLEFT", 0, -2)
-		vendorBar:SetPoint("TOPRIGHT", MerchantFrame, "BOTTOMRIGHT", 0, -2)
-		vendorBar:SetFrameStrata("DIALOG")
-		vendorBar:SetToplevel(true)
-		vendorBar:SetClampedToScreen(true)
-		vendorBar:SetBackdrop({
-			bgFile = "Interface\\Buttons\\WHITE8X8",
-			edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-			tile = true, tileSize = 16, edgeSize = 12,
-			insets = { left = 3, right = 3, top = 3, bottom = 3 },
-		})
-		vendorBar:SetBackdropColor(0.08, 0.07, 0.05, 0.96)
-		vendorBar:SetBackdropBorderColor(0.85, 0.68, 0.22, 1)
-
-		vendorBar.label = vendorBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-		vendorBar.label:SetPoint("LEFT", 10, 0)
-		vendorBar.label:SetPoint("RIGHT", -150, 0)
-		vendorBar.label:SetJustifyH("LEFT")
-		vendorBar.label:SetWordWrap(false)
-
-		vendorBar.btn = CreateFrame("Button", nil, vendorBar, "UIPanelButtonTemplate")
-		vendorBar.btn:SetSize(140, 24)
-		vendorBar.btn:SetPoint("RIGHT", -8, 0)
-		vendorBar.btn:SetScript("OnClick", function()
-			ns:BuyVendorShoppingList()
-		end)
-		vendorBar.btn:SetScript("OnEnter", function(self)
-			local curMatches = CollectMerchantMatches()
-			GameTooltip:SetOwner(self, "ANCHOR_TOP")
-			GameTooltip:AddLine(L["VENDOR_BUY_BTN"], 1, 0.82, 0)
-			for _, m in ipairs(curMatches) do
-				local name, _, _, _, _, hex = ns:GetItemDisplay(m.itemID)
-				GameTooltip:AddDoubleLine(
-					(hex or "|cffffffff") .. name .. "|r x" .. (m.batches * m.stackSize),
-					ns.FormatMoney(m.cost),
-					1, 1, 1, 1, 1, 1
-				)
+		vendorBar = CreateAttachedBar("TradeFlowVendorBar", MerchantFrame, 0.85, 0.68, 0.22, 140,
+			function() ns:BuyVendorShoppingList() end,
+			function(self)
+				local curMatches = CollectMerchantMatches()
+				GameTooltip:SetOwner(self, "ANCHOR_TOP")
+				GameTooltip:AddLine(L["VENDOR_BUY_BTN"], 1, 0.82, 0)
+				for _, m in ipairs(curMatches) do
+					local name, _, _, _, _, hex = ns:GetItemDisplay(m.itemID)
+					GameTooltip:AddDoubleLine(
+						(hex or "|cffffffff") .. name .. "|r x" .. (m.batches * m.stackSize),
+						ns.FormatMoney(m.cost),
+						1, 1, 1, 1, 1, 1
+					)
+				end
+				GameTooltip:Show()
 			end
-			GameTooltip:Show()
-		end)
-		vendorBar.btn:SetScript("OnLeave", function()
-			GameTooltip:Hide()
-		end)
+		)
 	end
 
 	vendorBar.label:SetText(string.format(L["VENDOR_BAR_TITLE"], #matches, ns.FormatMoney(totalCopper)))
@@ -1060,51 +1027,23 @@ function ns:RefreshBankBar()
 	end
 
 	if not bankBar then
-		bankBar = CreateFrame("Frame", "TradeFlowBankBar", BankFrame, "BackdropTemplate")
-		bankBar:SetHeight(38)
-		bankBar:SetPoint("TOPLEFT", BankFrame, "BOTTOMLEFT", 0, -2)
-		bankBar:SetPoint("TOPRIGHT", BankFrame, "BOTTOMRIGHT", 0, -2)
-		bankBar:SetFrameStrata("DIALOG")
-		bankBar:SetToplevel(true)
-		bankBar:SetClampedToScreen(true)
-		bankBar:SetBackdrop({
-			bgFile = "Interface\\Buttons\\WHITE8X8",
-			edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-			tile = true, tileSize = 16, edgeSize = 12,
-			insets = { left = 3, right = 3, top = 3, bottom = 3 },
-		})
-		bankBar:SetBackdropColor(0.08, 0.07, 0.05, 0.96)
-		bankBar:SetBackdropBorderColor(0.45, 0.72, 0.95, 1)
-
-		bankBar.label = bankBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-		bankBar.label:SetPoint("LEFT", 10, 0)
-		bankBar.label:SetPoint("RIGHT", -155, 0)
-		bankBar.label:SetJustifyH("LEFT")
-		bankBar.label:SetWordWrap(false)
-
-		bankBar.btn = CreateFrame("Button", nil, bankBar, "UIPanelButtonTemplate")
-		bankBar.btn:SetSize(145, 24)
-		bankBar.btn:SetPoint("RIGHT", -8, 0)
-		bankBar.btn:SetScript("OnClick", function()
-			ns:WithdrawBankShoppingList()
-		end)
-		bankBar.btn:SetScript("OnEnter", function(self)
-			local curMatches = CollectBankMatches()
-			GameTooltip:SetOwner(self, "ANCHOR_TOP")
-			GameTooltip:AddLine(L["BANK_WITHDRAW_BTN"], 1, 0.82, 0)
-			for _, m in ipairs(curMatches) do
-				local name, _, _, _, _, hex = ns:GetItemDisplay(m.itemID)
-				GameTooltip:AddDoubleLine(
-					(hex or "|cffffffff") .. name .. "|r",
-					"x" .. m.totalTake,
-					1, 1, 1, 0.4, 0.85, 1
-				)
+		bankBar = CreateAttachedBar("TradeFlowBankBar", BankFrame, 0.45, 0.72, 0.95, 145,
+			function() ns:WithdrawBankShoppingList() end,
+			function(self)
+				local curMatches = CollectBankMatches()
+				GameTooltip:SetOwner(self, "ANCHOR_TOP")
+				GameTooltip:AddLine(L["BANK_WITHDRAW_BTN"], 1, 0.82, 0)
+				for _, m in ipairs(curMatches) do
+					local name, _, _, _, _, hex = ns:GetItemDisplay(m.itemID)
+					GameTooltip:AddDoubleLine(
+						(hex or "|cffffffff") .. name .. "|r",
+						"x" .. m.totalTake,
+						1, 1, 1, 0.4, 0.85, 1
+					)
+				end
+				GameTooltip:Show()
 			end
-			GameTooltip:Show()
-		end)
-		bankBar.btn:SetScript("OnLeave", function()
-			GameTooltip:Hide()
-		end)
+		)
 	end
 
 	bankBar.label:SetText(string.format(L["BANK_BAR_TITLE"], #matches))
@@ -1305,44 +1244,18 @@ function ns:RefreshTrainerBar()
 	end
 
 	if not trainerBar then
-		trainerBar = CreateFrame("Frame", "TradeFlowTrainerBar", tf, "BackdropTemplate")
-		trainerBar:SetHeight(38)
-		trainerBar:SetFrameStrata("DIALOG")
-		trainerBar:SetToplevel(true)
-		trainerBar:SetClampedToScreen(true)
-		trainerBar:SetBackdrop({
-			bgFile = "Interface\\Buttons\\WHITE8X8",
-			edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-			tile = true, tileSize = 16, edgeSize = 12,
-			insets = { left = 3, right = 3, top = 3, bottom = 3 },
-		})
-		trainerBar:SetBackdropColor(0.08, 0.07, 0.05, 0.96)
-		trainerBar:SetBackdropBorderColor(0.95, 0.78, 0.28, 1)
-
-		trainerBar.label = trainerBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-		trainerBar.label:SetPoint("LEFT", 10, 0)
-		trainerBar.label:SetPoint("RIGHT", -165, 0)
-		trainerBar.label:SetJustifyH("LEFT")
-		trainerBar.label:SetWordWrap(false)
-
-		trainerBar.btn = CreateFrame("Button", nil, trainerBar, "UIPanelButtonTemplate")
-		trainerBar.btn:SetSize(155, 24)
-		trainerBar.btn:SetPoint("RIGHT", -8, 0)
-		trainerBar.btn:SetScript("OnClick", function()
-			ns:LearnQueuedTrainerRecipes()
-		end)
-		trainerBar.btn:SetScript("OnEnter", function(self)
-			local curMatches = CollectTrainerMatches()
-			GameTooltip:SetOwner(self, "ANCHOR_TOP")
-			GameTooltip:AddLine(L["TRAINER_LEARN_BTN"], 1, 0.82, 0)
-			for _, m in ipairs(curMatches) do
-				GameTooltip:AddDoubleLine(m.name or ("#" .. m.recipeID), ns.FormatMoney(m.cost), 1, 1, 1, 1, 1, 1)
+		trainerBar = CreateAttachedBar("TradeFlowTrainerBar", tf, 0.95, 0.78, 0.28, 155,
+			function() ns:LearnQueuedTrainerRecipes() end,
+			function(self)
+				local curMatches = CollectTrainerMatches()
+				GameTooltip:SetOwner(self, "ANCHOR_TOP")
+				GameTooltip:AddLine(L["TRAINER_LEARN_BTN"], 1, 0.82, 0)
+				for _, m in ipairs(curMatches) do
+					GameTooltip:AddDoubleLine(m.name or ("#" .. m.recipeID), ns.FormatMoney(m.cost), 1, 1, 1, 1, 1, 1)
+				end
+				GameTooltip:Show()
 			end
-			GameTooltip:Show()
-		end)
-		trainerBar.btn:SetScript("OnLeave", function()
-			GameTooltip:Hide()
-		end)
+		)
 	end
 
 	trainerBar:SetParent(tf)

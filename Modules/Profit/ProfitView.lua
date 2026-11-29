@@ -185,33 +185,21 @@ function ProfitMod:CreateView(parent)
 	f.sortBtn = sortBtn
 
 	local function MakeCheck(label, optKey, xAnchor, relativeTo, widthHit, tipText)
-		local cb = CreateFrame("CheckButton", nil, top, "UICheckButtonTemplate")
-		cb:SetSize(20, 20)
+		local cb = ns.CreateCheckButton(top, {
+			label = label,
+			textGap = 1,
+			maxHitWidth = (widthHit and widthHit > 0) and widthHit or nil,
+			tooltipTitle = tipText and label or nil,
+			tooltipText = tipText,
+			onClick = function(self)
+				if ns.db and ns.db.options then
+					ns.db.options[optKey] = self:GetChecked() and true or false
+				end
+				f.offset = 0
+				ProfitMod:OnRefresh()
+			end,
+		})
 		cb:SetPoint("LEFT", relativeTo, "RIGHT", xAnchor, 0)
-		cb.text = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		cb.text:SetPoint("LEFT", cb, "RIGHT", 1, 0)
-		cb.text:SetText(label)
-		local w = math.ceil((cb.text.GetStringWidth and cb.text:GetStringWidth()) or 0)
-		if w < 20 then
-			w = (widthHit and widthHit > 0) and widthHit or 60
-		end
-		cb:SetHitRectInsets(0, -(w + 4), 0, 0)
-		cb:SetScript("OnClick", function(self)
-			if ns.db and ns.db.options then
-				ns.db.options[optKey] = self:GetChecked() and true or false
-			end
-			f.offset = 0
-			ProfitMod:OnRefresh()
-		end)
-		if tipText then
-			cb:SetScript("OnEnter", function(self)
-				GameTooltip:SetOwner(self, "ANCHOR_TOP")
-				GameTooltip:SetText(label, 1, 0.82, 0)
-				GameTooltip:AddLine(tipText, 1, 1, 1, true)
-				GameTooltip:Show()
-			end)
-			cb:SetScript("OnLeave", GameTooltip_Hide)
-		end
 		return cb
 	end
 
@@ -662,14 +650,7 @@ function ProfitMod:CreateView(parent)
 	listBox:SetPoint("TOPLEFT", 8, -78)
 	listBox:SetPoint("BOTTOMRIGHT", -8, 6)
 	f.listBox = listBox
-	listBox:SetBackdrop({
-		bgFile = "Interface\\Buttons\\WHITE8X8",
-		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-		tile = true, tileSize = 16, edgeSize = 10,
-		insets = { left = 2, right = 2, top = 2, bottom = 2 },
-	})
-	listBox:SetBackdropColor(0.04, 0.04, 0.04, 0.85)
-	listBox:SetBackdropBorderColor(0.38, 0.30, 0.16, 0.75)
+	ns.StylePanel(listBox, 0.04, 0.04, 0.04, 0.85, 0.38, 0.30, 0.16, 0.75)
 	listBox:EnableMouseWheel(true)
 	listBox:SetScript("OnMouseWheel", function(_, delta)
 		local maxOff = math.max(0, #f.entries - GetVisibleRows(f))

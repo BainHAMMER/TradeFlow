@@ -206,9 +206,7 @@ local function EnsureSnipeDB()
 	return ns.realmDB.snipeTargets
 end
 
-local function IsAuctionHouseOpen()
-	return (AuctionHouseFrame and AuctionHouseFrame:IsShown()) or (AuctionFrame and AuctionFrame:IsShown())
-end
+local IsAuctionHouseOpen = ns.IsAuctionHouseOpen
 
 local function GetActiveAuctionFrame()
 	if AuctionHouseFrame and AuctionHouseFrame:IsShown() then
@@ -679,6 +677,16 @@ function ns:AddSnipeTarget(itemID, maxPrice, recipeID, deferSync, isManual)
 	return true
 end
 
+local function NormalizeMoneyString(s)
+	return s:gsub(",", ".")
+		:gsub("Г", "g"):gsub("г", "g")
+		:gsub("З", "g"):gsub("з", "g")
+		:gsub("С", "s"):gsub("с", "s")
+		:gsub("М", "c"):gsub("м", "c")
+		:gsub("G", "g"):gsub("S", "s"):gsub("C", "c")
+		:gsub("%s+", "")
+end
+
 function ns.ParseMoneyInput(text)
 	if text == nil then
 		return nil
@@ -687,13 +695,7 @@ function ns.ParseMoneyInput(text)
 	if s == "" then
 		return nil
 	end
-	s = s:gsub(",", ".")
-		:gsub("Г", "g"):gsub("г", "g")
-		:gsub("З", "g"):gsub("з", "g")
-		:gsub("С", "s"):gsub("с", "s")
-		:gsub("М", "c"):gsub("м", "c")
-		:gsub("G", "g"):gsub("S", "s"):gsub("C", "c")
-		:gsub("%s+", "")
+	s = NormalizeMoneyString(s)
 	local gStr = s:match("(%d*%.?%d+)g")
 	local sStr = s:match("(%d*%.?%d+)s")
 	local cStr = s:match("(%d*%.?%d+)c")
@@ -809,13 +811,7 @@ local function ParseOptionalMoneyLimit(text)
 	if s == "" or s == "0" then
 		return 0
 	end
-	local norm = s:gsub(",", ".")
-		:gsub("Г", "g"):gsub("г", "g")
-		:gsub("З", "g"):gsub("з", "g")
-		:gsub("С", "s"):gsub("с", "s")
-		:gsub("М", "c"):gsub("м", "c")
-		:gsub("G", "g"):gsub("S", "s"):gsub("C", "c")
-		:gsub("%s+", "")
+	local norm = NormalizeMoneyString(s)
 	if norm == "0.0"
 		or norm:match("^0+[gsc]$")
 		or norm:match("^0+g0+s$")
@@ -2058,13 +2054,7 @@ function ns:RefreshSnipeBar()
 		snipeBar:SetFrameStrata("DIALOG")
 		snipeBar:SetToplevel(true)
 		snipeBar:SetClampedToScreen(true)
-		snipeBar:SetBackdrop({
-			bgFile = "Interface\\Buttons\\WHITE8X8",
-			edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-			tile = true, tileSize = 16, edgeSize = 12,
-			insets = { left = 3, right = 3, top = 3, bottom = 3 },
-		})
-		snipeBar:SetBackdropColor(0.08, 0.07, 0.05, 0.96)
+		ns.StylePanel(snipeBar, 0.08, 0.07, 0.05, 0.96)
 
 		snipeBar.label = snipeBar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 		snipeBar.label:SetPoint("LEFT", 10, 0)
@@ -2090,23 +2080,17 @@ function ns:RefreshSnipeBar()
 		end)
 		snipeBar.settingsBtn:SetScript("OnLeave", GameTooltip_Hide)
 
-		snipeBar.autoScanCb = CreateFrame("CheckButton", nil, snipeBar, "UICheckButtonTemplate")
-		snipeBar.autoScanCb:SetSize(22, 22)
+		snipeBar.autoScanCb = ns.CreateCheckButton(snipeBar, {
+			size = 22,
+			label = L["SNIPE_AUTOSCAN_SHORT"],
+			hitWidth = 44,
+			tooltipTitle = function() return L["SNIPE_AUTOSCAN_CB"] end,
+			tooltipText = function() return string.format(L["SNIPE_AUTOSCAN_TIP"], ns:GetSnipeAutoScanInterval()) end,
+			onClick = function(self)
+				ns:SetSnipeAutoScanEnabled(self:GetChecked() and true or false)
+			end,
+		})
 		snipeBar.autoScanCb:SetPoint("RIGHT", snipeBar.settingsBtn, "LEFT", -48, 0)
-		snipeBar.autoScanCb.text = snipeBar.autoScanCb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		snipeBar.autoScanCb.text:SetPoint("LEFT", snipeBar.autoScanCb, "RIGHT", 2, 0)
-		snipeBar.autoScanCb.text:SetText(L["SNIPE_AUTOSCAN_SHORT"])
-		snipeBar.autoScanCb:SetHitRectInsets(0, -44, 0, 0)
-		snipeBar.autoScanCb:SetScript("OnClick", function(self)
-			ns:SetSnipeAutoScanEnabled(self:GetChecked() and true or false)
-		end)
-		snipeBar.autoScanCb:SetScript("OnEnter", function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_TOP")
-			GameTooltip:SetText(L["SNIPE_AUTOSCAN_CB"], 1, 0.82, 0)
-			GameTooltip:AddLine(string.format(L["SNIPE_AUTOSCAN_TIP"], ns:GetSnipeAutoScanInterval()), 0.85, 0.85, 0.85, true)
-			GameTooltip:Show()
-		end)
-		snipeBar.autoScanCb:SetScript("OnLeave", GameTooltip_Hide)
 
 		snipeBar.scanBtn = CreateFrame("Button", nil, snipeBar, "UIPanelButtonTemplate")
 		snipeBar.scanBtn:SetSize(104, 24)
@@ -2352,35 +2336,13 @@ end
 
 function ns:ToggleSniperSettingsFrame(anchorBtn, anchorKind)
 	if not sniperSettingsFrame then
-		local sf = CreateFrame("Frame", "TradeFlowSniperSettingsFrame", UIParent, "BackdropTemplate")
-		sf:SetSize(350, 330)
-		sf:SetFrameStrata("DIALOG")
-		sf:SetToplevel(true)
-		sf:SetClampedToScreen(true)
-		sf:SetMovable(true)
-		sf:EnableMouse(true)
-		sf:RegisterForDrag("LeftButton")
-		sf:SetScript("OnDragStart", sf.StartMoving)
-		sf:SetScript("OnDragStop", sf.StopMovingOrSizing)
-		if sf.SetBackdrop then
-			sf:SetBackdrop({
-				bgFile = "Interface\\Buttons\\WHITE8X8",
-				edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-				tile = true, tileSize = 16, edgeSize = 12,
-				insets = { left = 3, right = 3, top = 3, bottom = 3 },
-			})
-			sf:SetBackdropColor(0.07, 0.065, 0.055, 0.98)
-			sf:SetBackdropBorderColor(0.55, 0.45, 0.25, 0.9)
-		end
+		local sf = ns.CreateDialogFrame("TradeFlowSniperSettingsFrame", {
+			width = 350, height = 330,
+			bgR = 0.07, bgG = 0.065, bgB = 0.055, bgA = 0.98,
+			brR = 0.55, brG = 0.45, brB = 0.25, brA = 0.9,
+			title = "|cffffd100" .. L["SNIPE_SETTINGS_TITLE"] .. "|r",
+		})
 		sf:Hide()
-
-		local title = sf:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-		title:SetPoint("TOPLEFT", 12, -10)
-		title:SetText("|cffffd100" .. L["SNIPE_SETTINGS_TITLE"] .. "|r")
-
-		local close = CreateFrame("Button", nil, sf, "UIPanelCloseButton")
-		close:SetPoint("TOPRIGHT", -2, -2)
-		close:SetScript("OnClick", function() sf:Hide() end)
 
 		local function MakeLimitRow(labelText, tipTitle, tipText, y)
 			local box = CreateFrame("EditBox", nil, sf, "InputBoxTemplate")
@@ -2418,52 +2380,31 @@ function ns:ToggleSniperSettingsFrame(anchorBtn, anchorKind)
 		sf.discountPctBox = MakeLimitRow(L["SNIPE_DISCOUNT_PCT"], L["SNIPE_DISCOUNT_PCT"], L["SNIPE_DISCOUNT_PCT_TIP"], -166)
 		sf.discountPctBox.placeholder:SetText("5 - 80")
 
-		local cbAutoScan = CreateFrame("CheckButton", nil, sf, "UICheckButtonTemplate")
-		cbAutoScan:SetSize(22, 22)
+		local cbAutoScan = ns.CreateCheckButton(sf, {
+			size = 22, textGap = 4, hitWidth = 240,
+			label = L["SNIPE_AUTOSCAN_CB"],
+			tooltipTitle = function() return L["SNIPE_AUTOSCAN_CB"] end,
+			tooltipText = function() return string.format(L["SNIPE_AUTOSCAN_TIP"], ns:GetSnipeAutoScanInterval()) end,
+		})
 		cbAutoScan:SetPoint("TOPLEFT", 10, -194)
-		cbAutoScan.text = cbAutoScan:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		cbAutoScan.text:SetPoint("LEFT", cbAutoScan, "RIGHT", 4, 0)
-		cbAutoScan.text:SetText(L["SNIPE_AUTOSCAN_CB"])
-		cbAutoScan:SetHitRectInsets(0, -240, 0, 0)
-		cbAutoScan:SetScript("OnEnter", function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_TOP")
-			GameTooltip:SetText(L["SNIPE_AUTOSCAN_CB"], 1, 0.82, 0)
-			GameTooltip:AddLine(string.format(L["SNIPE_AUTOSCAN_TIP"], ns:GetSnipeAutoScanInterval()), 0.85, 0.85, 0.85, true)
-			GameTooltip:Show()
-		end)
-		cbAutoScan:SetScript("OnLeave", GameTooltip_Hide)
 		sf.cbAutoScan = cbAutoScan
 
-		local cbAutoReprice = CreateFrame("CheckButton", nil, sf, "UICheckButtonTemplate")
-		cbAutoReprice:SetSize(22, 22)
+		local cbAutoReprice = ns.CreateCheckButton(sf, {
+			size = 22, textGap = 4, hitWidth = 240,
+			label = L["SNIPE_AUTOREPRICE_CB"],
+			tooltipTitle = function() return L["SNIPE_AUTOREPRICE_CB"] end,
+			tooltipText = function() return string.format(L["SNIPE_AUTOREPRICE_TIP"], ns:GetSnipeDiscountPct()) end,
+		})
 		cbAutoReprice:SetPoint("TOPLEFT", 10, -220)
-		cbAutoReprice.text = cbAutoReprice:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		cbAutoReprice.text:SetPoint("LEFT", cbAutoReprice, "RIGHT", 4, 0)
-		cbAutoReprice.text:SetText(L["SNIPE_AUTOREPRICE_CB"])
-		cbAutoReprice:SetHitRectInsets(0, -240, 0, 0)
-		cbAutoReprice:SetScript("OnEnter", function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_TOP")
-			GameTooltip:SetText(L["SNIPE_AUTOREPRICE_CB"], 1, 0.82, 0)
-			GameTooltip:AddLine(string.format(L["SNIPE_AUTOREPRICE_TIP"], ns:GetSnipeDiscountPct()), 0.85, 0.85, 0.85, true)
-			GameTooltip:Show()
-		end)
-		cbAutoReprice:SetScript("OnLeave", GameTooltip_Hide)
 		sf.cbAutoReprice = cbAutoReprice
 
-		local cbLimitByQueue = CreateFrame("CheckButton", nil, sf, "UICheckButtonTemplate")
-		cbLimitByQueue:SetSize(22, 22)
+		local cbLimitByQueue = ns.CreateCheckButton(sf, {
+			size = 22, textGap = 4, hitWidth = 240,
+			label = L["SNIPE_LIMIT_QUEUE_CB"],
+			tooltipTitle = function() return L["SNIPE_LIMIT_QUEUE_CB"] end,
+			tooltipText = function() return L["SNIPE_LIMIT_QUEUE_TIP"] end,
+		})
 		cbLimitByQueue:SetPoint("TOPLEFT", 10, -246)
-		cbLimitByQueue.text = cbLimitByQueue:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		cbLimitByQueue.text:SetPoint("LEFT", cbLimitByQueue, "RIGHT", 4, 0)
-		cbLimitByQueue.text:SetText(L["SNIPE_LIMIT_QUEUE_CB"])
-		cbLimitByQueue:SetHitRectInsets(0, -240, 0, 0)
-		cbLimitByQueue:SetScript("OnEnter", function(self)
-			GameTooltip:SetOwner(self, "ANCHOR_TOP")
-			GameTooltip:SetText(L["SNIPE_LIMIT_QUEUE_CB"], 1, 0.82, 0)
-			GameTooltip:AddLine(L["SNIPE_LIMIT_QUEUE_TIP"], 0.85, 0.85, 0.85, true)
-			GameTooltip:Show()
-		end)
-		cbLimitByQueue:SetScript("OnLeave", GameTooltip_Hide)
 		sf.cbLimitByQueue = cbLimitByQueue
 
 		local hint = sf:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")

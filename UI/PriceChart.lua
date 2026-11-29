@@ -26,42 +26,42 @@ local function EnsureChartFrame()
 		return chartFrame
 	end
 
-	local f = CreateFrame("Frame", "TradeFlowPriceChartFrame", UIParent, "BackdropTemplate")
-	f:SetSize(432, 314)
-	f:SetFrameStrata("DIALOG")
-	f:SetToplevel(true)
-	f:SetClampedToScreen(true)
-	f:SetMovable(true)
-	f:EnableMouse(true)
-	f:RegisterForDrag("LeftButton")
-	f:SetScript("OnDragStart", f.StartMoving)
-	f:SetScript("OnDragStop", f.StopMovingOrSizing)
-	if f.SetBackdrop then
-		f:SetBackdrop({
-			bgFile = "Interface\\Buttons\\WHITE8X8",
-			edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-			tile = true, tileSize = 16, edgeSize = 12,
-			insets = { left = 3, right = 3, top = 3, bottom = 3 },
-		})
-		f:SetBackdropColor(0.06, 0.055, 0.045, 0.98)
-		f:SetBackdropBorderColor(0.55, 0.45, 0.25, 0.95)
-	end
+	local f = ns.CreateDialogFrame("TradeFlowPriceChartFrame", {
+		width = 432, height = 314,
+		bgR = 0.06, bgG = 0.055, bgB = 0.045, bgA = 0.98,
+		brR = 0.55, brG = 0.45, brB = 0.25, brA = 0.95,
+	})
 	f:Hide()
 
-	f.icon = f:CreateTexture(nil, "ARTWORK")
+	-- Интерактивная шапка (тултип и Shift-клик ссылки предмета)
+	local headerBtn = CreateFrame("Button", nil, f)
+	headerBtn:SetPoint("TOPLEFT", 10, -8)
+	headerBtn:SetPoint("TOPRIGHT", -32, -8)
+	headerBtn:SetHeight(26)
+	headerBtn:SetScript("OnEnter", function(self)
+		if f._itemID and ns.ShowItemTooltip then
+			ns:ShowItemTooltip(self, f._itemID)
+		end
+	end)
+	headerBtn:SetScript("OnLeave", function()
+		GameTooltip:Hide()
+	end)
+	headerBtn:SetScript("OnClick", function()
+		if f._itemID and ns.HandleItemClick then
+			ns:HandleItemClick(f._itemID)
+		end
+	end)
+
+	f.icon = headerBtn:CreateTexture(nil, "ARTWORK")
 	f.icon:SetSize(22, 22)
-	f.icon:SetPoint("TOPLEFT", 12, -10)
+	f.icon:SetPoint("LEFT", 2, 0)
 	f.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 
-	f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	f.title = headerBtn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	f.title:SetPoint("LEFT", f.icon, "RIGHT", 6, 0)
-	f.title:SetPoint("RIGHT", -32, 0)
+	f.title:SetPoint("RIGHT", -2, 0)
 	f.title:SetJustifyH("LEFT")
 	f.title:SetWordWrap(false)
-
-	local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-	close:SetPoint("TOPRIGHT", -2, -2)
-	close:SetScript("OnClick", function() f:Hide() end)
 
 	f.summary = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	f.summary:SetPoint("TOPLEFT", 12, -38)
@@ -73,16 +73,7 @@ local function EnsureChartFrame()
 	local canvas = CreateFrame("Frame", nil, f, "BackdropTemplate")
 	canvas:SetSize(CHART_W, CHART_H)
 	canvas:SetPoint("TOPRIGHT", -14, -60)
-	if canvas.SetBackdrop then
-		canvas:SetBackdrop({
-			bgFile = "Interface\\Buttons\\WHITE8X8",
-			edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-			tile = true, tileSize = 16, edgeSize = 8,
-			insets = { left = 2, right = 2, top = 2, bottom = 2 },
-		})
-		canvas:SetBackdropColor(0.03, 0.03, 0.035, 0.95)
-		canvas:SetBackdropBorderColor(0.35, 0.30, 0.20, 0.8)
-	end
+	ns.StylePanel(canvas, 0.03, 0.03, 0.035, 0.95, 0.35, 0.30, 0.20, 0.8)
 	f.canvas = canvas
 
 	f.yLabels = {}
@@ -207,16 +198,7 @@ local function EnsureChartFrame()
 	local recBox = CreateFrame("Frame", nil, f, "BackdropTemplate")
 	recBox:SetPoint("TOPLEFT", 12, -210)
 	recBox:SetPoint("BOTTOMRIGHT", -12, 12)
-	if recBox.SetBackdrop then
-		recBox:SetBackdrop({
-			bgFile = "Interface\\Buttons\\WHITE8X8",
-			edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-			tile = true, tileSize = 16, edgeSize = 8,
-			insets = { left = 2, right = 2, top = 2, bottom = 2 },
-		})
-		recBox:SetBackdropColor(0.04, 0.04, 0.04, 0.9)
-		recBox:SetBackdropBorderColor(0.35, 0.30, 0.20, 0.7)
-	end
+	ns.StylePanel(recBox, 0.04, 0.04, 0.04, 0.9, 0.35, 0.30, 0.20, 0.7)
 
 	f.recSignal = recBox:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	f.recSignal:SetPoint("TOPLEFT", 8, -8)

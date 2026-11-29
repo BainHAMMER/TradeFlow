@@ -314,16 +314,7 @@ local SORT_MODES = {
 	{ key = "name",         labelKey = "SORT_NAME" },
 }
 
-local function StylePanel(frame, bgR, bgG, bgB, bgA)
-	frame:SetBackdrop({
-		bgFile = "Interface\\Buttons\\WHITE8X8",
-		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-		tile = true, tileSize = 16, edgeSize = 12,
-		insets = { left = 3, right = 3, top = 3, bottom = 3 },
-	})
-	frame:SetBackdropColor(bgR or 0.08, bgG or 0.07, bgB or 0.06, bgA or 0.94)
-	frame:SetBackdropBorderColor(0.55, 0.44, 0.22, 0.95)
-end
+local StylePanel = ns.StylePanel
 
 -- Форматирование счётчика крафтов рецепта: [в сумках / +крафт / +вендор / Б:банк] (остаток с учётом очереди)
 local function FormatCraftCounts(direct, withCraft, withVendor, withBank, remaining)
@@ -937,21 +928,20 @@ function ns:CreateMainFrame()
 	UpdateSortButtonLabel()
 
 	local function CreateFilterCheck(label, optKey, xOff, maxHitWidth)
-		local cb = CreateFrame("CheckButton", nil, leftPane, "UICheckButtonTemplate")
-		cb:SetSize(20, 20)
+		local cb = ns.CreateCheckButton(leftPane, {
+			label = label,
+			textGap = 1,
+			maxHitWidth = maxHitWidth or 115,
+			onClick = function(self)
+				ns.db.options[optKey] = self:GetChecked() and true or false
+				if ns.pinnedRecipeBySkill and ns.currentSkillLine then
+					ns.pinnedRecipeBySkill[ns.currentSkillLine] = nil
+				end
+				f.recipeOffset = 0
+				ns:RefreshRecipeList()
+			end,
+		})
 		cb:SetPoint("TOPLEFT", xOff, -34)
-		cb.text = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		cb.text:SetPoint("LEFT", cb, "RIGHT", 1, 0)
-		cb.text:SetText(label)
-		cb:SetHitRectInsets(0, -math.min(maxHitWidth or 115, math.floor((cb.text:GetStringWidth() or 90) + 6)), 0, 0)
-		cb:SetScript("OnClick", function(self)
-			ns.db.options[optKey] = self:GetChecked() and true or false
-			if ns.pinnedRecipeBySkill and ns.currentSkillLine then
-				ns.pinnedRecipeBySkill[ns.currentSkillLine] = nil
-			end
-			f.recipeOffset = 0
-			ns:RefreshRecipeList()
-		end)
 		return cb
 	end
 
@@ -979,46 +969,18 @@ function ns:CreateMainFrame()
 		ScrollRecipesByDelta(delta)
 	end)
 
-	local recipeScrollBar = CreateFrame("Slider", nil, recipeListBox, "BackdropTemplate")
-	recipeScrollBar:SetPoint("TOPRIGHT", recipeListBox, "TOPRIGHT", -4, -6)
-	recipeScrollBar:SetPoint("BOTTOMRIGHT", recipeListBox, "BOTTOMRIGHT", -4, 6)
-	recipeScrollBar:SetWidth(10)
-	recipeScrollBar:SetOrientation("VERTICAL")
-	recipeScrollBar:SetValueStep(1)
-	if recipeScrollBar.SetObeyStepOnDrag then
-		recipeScrollBar:SetObeyStepOnDrag(true)
-	end
-	recipeScrollBar:SetMinMaxValues(0, 0)
-	recipeScrollBar:SetValue(0)
-	recipeScrollBar:SetBackdrop({
-		bgFile = "Interface\\Buttons\\WHITE8X8",
-		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-		tile = true, tileSize = 8, edgeSize = 8,
-		insets = { left = 2, right = 2, top = 2, bottom = 2 },
+	f.recipeScrollBar = ns.CreateListScrollBar(recipeListBox, {
+		onWheel = ScrollRecipesByDelta,
+		onValueChanged = function(newOff)
+			local total = #(ns.filteredRecipes or {})
+			local maxOff = math.max(0, total - RECIPE_VISIBLE_ROWS)
+			newOff = math.max(0, math.min(maxOff, newOff))
+			if newOff ~= f.recipeOffset then
+				f.recipeOffset = newOff
+				ns:RenderRecipeListRows()
+			end
+		end,
 	})
-	recipeScrollBar:SetBackdropColor(0.02, 0.02, 0.02, 0.85)
-	recipeScrollBar:SetBackdropBorderColor(0.45, 0.36, 0.18, 0.8)
-	local thumb = recipeScrollBar:CreateTexture(nil, "ARTWORK")
-	thumb:SetColorTexture(0.85, 0.68, 0.22, 0.85)
-	thumb:SetSize(6, 28)
-	recipeScrollBar:SetThumbTexture(thumb)
-	recipeScrollBar:EnableMouseWheel(true)
-	recipeScrollBar:SetScript("OnMouseWheel", function(_, delta)
-		ScrollRecipesByDelta(delta)
-	end)
-	recipeScrollBar:SetScript("OnValueChanged", function(_, value)
-		if f._updatingRecipeScroll then
-			return
-		end
-		local total = #(ns.filteredRecipes or {})
-		local maxOff = math.max(0, total - RECIPE_VISIBLE_ROWS)
-		local newOff = math.max(0, math.min(maxOff, math.floor((value or 0) + 0.5)))
-		if newOff ~= f.recipeOffset then
-			f.recipeOffset = newOff
-			ns:RenderRecipeListRows()
-		end
-	end)
-	f.recipeScrollBar = recipeScrollBar
 
 	for i = 1, RECIPE_VISIBLE_ROWS do
 		local row = CreateFrame("Button", nil, recipeListBox)
@@ -2092,12 +2054,7 @@ function ns:RenderRecipeListRows()
 	local selectedID = sl and self.selectedRecipeBySkill[sl]
 
 	if f.recipeScrollBar then
-		local maxOff = math.max(0, #list - RECIPE_VISIBLE_ROWS)
-		f._updatingRecipeScroll = true
-		f.recipeScrollBar:SetMinMaxValues(0, maxOff)
-		f.recipeScrollBar:SetValue(math.min(f.recipeOffset or 0, maxOff))
-		f.recipeScrollBar:SetShown(maxOff > 0)
-		f._updatingRecipeScroll = false
+		f.recipeScrollBar:Sync(#list, RECIPE_VISIBLE_ROWS, f.recipeOffset)
 	end
 
 	for i = 1, RECIPE_VISIBLE_ROWS do
@@ -2258,14 +2215,8 @@ function ns:RefreshMainWindow()
 		end
 	end
 
-	local curProf = self.currentSkillLine and self.playerProfessions[self.currentSkillLine]
-	local rank = (curProf and curProf.rank) or 1
-	local maxRank = (curProf and curProf.maxRank) or 75
-	local profName = self:GetProfessionName(self.currentSkillLine or 171)
 	f.headerIcon:SetTexture(self.ICON)
-	f.rankBar:SetMinMaxValues(0, math.max(1, maxRank))
-	f.rankBar:SetValue(rank)
-	f.rankBar.text:SetText(string.format("%s  %d / %d", profName, rank, maxRank))
+	self:RefreshRankBarOnly()
 	f.langBtn:SetText(self.lang == "ru" and "RU" or "EN")
 	self:ApplyUIScale()
 	self:ApplyWindowLayout(false)
@@ -2465,63 +2416,41 @@ function ns:ToggleSettingsFrame()
 			opts[#opts + 1] = mSpec
 		end
 
-		local sf = CreateFrame("Frame", "TradeFlowSettingsFrame", UIParent, "BackdropTemplate")
-		sf:SetSize(310, 158 + #opts * 28)
-		sf:SetFrameStrata("DIALOG")
-		sf:SetToplevel(true)
-		sf:SetClampedToScreen(true)
-		sf:SetMovable(true)
-		sf:EnableMouse(true)
-		sf:RegisterForDrag("LeftButton")
-		sf:SetScript("OnDragStart", sf.StartMoving)
-		sf:SetScript("OnDragStop", sf.StopMovingOrSizing)
-		StylePanel(sf, 0.07, 0.065, 0.055, 0.98)
+		local sf = ns.CreateDialogFrame("TradeFlowSettingsFrame", {
+			width = 310, height = 158 + #opts * 28,
+			bgR = 0.07, bgG = 0.065, bgB = 0.055, bgA = 0.98,
+			title = "|cffffd100" .. L["SETTINGS_TITLE"] .. "|r",
+		})
 		sf:Hide()
-
-		local title = sf:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-		title:SetPoint("TOPLEFT", 12, -10)
-		title:SetText("|cffffd100" .. L["SETTINGS_TITLE"] .. "|r")
-
-		local close = CreateFrame("Button", nil, sf, "UIPanelCloseButton")
-		close:SetPoint("TOPRIGHT", -2, -2)
-		close:SetScript("OnClick", function() sf:Hide() end)
 
 		sf.checks = {}
 		for i, o in ipairs(opts) do
-			local cb = CreateFrame("CheckButton", nil, sf, "UICheckButtonTemplate")
-			cb:SetSize(22, 22)
-			cb:SetPoint("TOPLEFT", 12, -34 - (i - 1) * 28)
-			cb.text = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-			cb.text:SetPoint("LEFT", cb, "RIGHT", 4, 0)
-			cb.text:SetText(o.label)
-			cb:SetHitRectInsets(0, -240, 0, 0)
-			cb:SetScript("OnClick", function(self)
-				local checked = self:GetChecked() and true or false
-				if o.moduleId and ns.SetModuleEnabled then
-					ns:SetModuleEnabled(o.moduleId, checked)
-				else
-					ns.db.options[o.key] = checked
-					if o.key == "autoSubcrafts" and checked and ns.ReconcileQueueSubcrafts then
-						if ns:ReconcileQueueSubcrafts() and ns.OnQueueUpdated then
-							ns:OnQueueUpdated(true)
+			local cb = ns.CreateCheckButton(sf, {
+				size = 22, textGap = 4, hitWidth = 240,
+				label = o.label,
+				tooltipAnchor = "ANCHOR_RIGHT",
+				tooltipTitle = o.tip and o.label or nil,
+				tooltipText = o.tip,
+				onClick = function(self)
+					local checked = self:GetChecked() and true or false
+					if o.moduleId and ns.SetModuleEnabled then
+						ns:SetModuleEnabled(o.moduleId, checked)
+					else
+						ns.db.options[o.key] = checked
+						if o.key == "autoSubcrafts" and checked and ns.ReconcileQueueSubcrafts then
+							if ns:ReconcileQueueSubcrafts() and ns.OnQueueUpdated then
+								ns:OnQueueUpdated(true)
+							end
+						end
+						if o.invalidatePrices and ns.InvalidatePrices then
+							ns:InvalidatePrices()
+						elseif ns.RefreshMainWindow then
+							ns:RefreshMainWindow()
 						end
 					end
-					if o.invalidatePrices and ns.InvalidatePrices then
-						ns:InvalidatePrices()
-					elseif ns.RefreshMainWindow then
-						ns:RefreshMainWindow()
-					end
-				end
-			end)
-			if o.tip then
-				cb:SetScript("OnEnter", function(self)
-					GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-					GameTooltip:SetText(o.label, 1, 0.82, 0)
-					GameTooltip:AddLine(o.tip, 0.85, 0.85, 0.85, true)
-					GameTooltip:Show()
-				end)
-				cb:SetScript("OnLeave", GameTooltip_Hide)
-			end
+				end,
+			})
+			cb:SetPoint("TOPLEFT", 12, -34 - (i - 1) * 28)
 			sf.checks[i] = { cb = cb, opt = o }
 		end
 

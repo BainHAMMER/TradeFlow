@@ -344,11 +344,6 @@ function ns:InvalidatePrices(noRefresh)
 	end
 end
 
-function ns:HasAuctionator()
-	local api = Auctionator and Auctionator.API and Auctionator.API.v1
-	return api and api.GetAuctionPriceByItemID ~= nil
-end
-
 function ns:IsVendorItem(itemID)
 	if not itemID then
 		return false
@@ -1193,15 +1188,13 @@ priceFrame:SetScript("OnEvent", function(_, event, arg1)
 		ProcessBrowseResults(arg1)
 	elseif event == "MERCHANT_SHOW" then
 		local changed = false
-		if GetMerchantNumItems and GetMerchantItemInfo and GetMerchantItemLink then
+		if GetMerchantNumItems then
 			local n = GetMerchantNumItems() or 0
 			for i = 1, n do
-				local link = GetMerchantItemLink(i)
-				local itemID = link and tonumber(link:match("item:(%d+)"))
-				local _, _, price, quantity, numAvailable = GetMerchantItemInfo(i)
-				local qty = (type(quantity) == "number" and quantity > 0) and quantity or 1
-				if itemID and price and price > 0 and (numAvailable == -1 or (numAvailable or 0) > 0) then
-					local unit = math.floor(price / qty + 0.5)
+				local itemID = ns.GetMerchantSlotItemID(i)
+				local price, qty, numAvailable, canBuy = ns.GetMerchantSlotInfo(i)
+				if itemID and price and price > 0 and canBuy and (numAvailable == -1 or (numAvailable or 0) > 0) then
+					local unit = math.floor(price / math.max(1, qty or 1) + 0.5)
 					if ns.VendorPrices and ns.VendorPrices[itemID] and ns.db and ns.db.vendorPrices and ns.db.vendorPrices[itemID] ~= unit then
 						ns.db.vendorPrices[itemID] = unit
 						changed = true
@@ -1211,9 +1204,6 @@ priceFrame:SetScript("OnEvent", function(_, event, arg1)
 		end
 		if changed then
 			SchedulePriceInvalidation()
-		end
-		if ns.OnMerchantShow then
-			ns:OnMerchantShow()
 		end
 	elseif event == "TRAINER_SHOW" or event == "TRAINER_UPDATE" then
 		local changed = false

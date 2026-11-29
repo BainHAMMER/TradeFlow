@@ -181,6 +181,221 @@ local function SafeString(v)
 end
 ns.SafeString = SafeString
 
+-- Общие проверки API и слотов торговца
+function ns.IsAuctionHouseOpen()
+	return (AuctionHouseFrame and AuctionHouseFrame:IsShown())
+		or (AuctionFrame and AuctionFrame:IsShown())
+end
+
+function ns.HasAuctionator()
+	return Auctionator and Auctionator.API and Auctionator.API.v1
+		and type(Auctionator.API.v1.GetAuctionPriceByItemID) == "function"
+end
+
+function ns.GetMerchantSlotItemID(slot)
+	if not slot then
+		return nil
+	end
+	if GetMerchantItemID then
+		local id = GetMerchantItemID(slot)
+		if id and id > 0 then
+			return id
+		end
+	end
+	if GetMerchantItemLink then
+		local link = GetMerchantItemLink(slot)
+		local id = link and tonumber(link:match("item:(%d+)"))
+		if id and id > 0 then
+			return id
+		end
+	end
+	if C_MerchantFrame and C_MerchantFrame.GetItemLink then
+		local link = C_MerchantFrame.GetItemLink(slot)
+		local id = link and tonumber(link:match("item:(%d+)"))
+		if id and id > 0 then
+			return id
+		end
+	end
+	return nil
+end
+
+function ns.GetMerchantSlotInfo(slot)
+	if not slot then
+		return nil
+	end
+	if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+		local info = C_MerchantFrame.GetItemInfo(slot)
+		if info then
+			local canBuy = (info.isPurchasable ~= false) and not info.hasExtendedCost
+			return info.price or 0, math.max(1, info.stackCount or 1), info.numAvailable or -1, canBuy
+		end
+	elseif GetMerchantItemInfo then
+		local _, _, price, stackSize, numAvailable, isPurchasable, _, extendedCost = GetMerchantItemInfo(slot)
+		local canBuy = (isPurchasable ~= false) and not extendedCost
+		return price or 0, math.max(1, stackSize or 1), numAvailable or -1, canBuy
+	end
+	return nil
+end
+
+-- Общие UI-фабрики (панель, чекбокс, диалоговое окно, скроллбар)
+function ns.StylePanel(frame, bgR, bgG, bgB, bgA, brR, brG, brB, brA)
+	frame:SetBackdrop({
+		bgFile = "Interface\\Buttons\\WHITE8X8",
+		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+		tile = true, tileSize = 16, edgeSize = 12,
+		insets = { left = 3, right = 3, top = 3, bottom = 3 },
+	})
+	frame:SetBackdropColor(bgR or 0.08, bgG or 0.07, bgB or 0.06, bgA or 0.94)
+	frame:SetBackdropBorderColor(brR or 0.55, brG or 0.44, brB or 0.22, brA or 0.95)
+end
+
+function ns.CreateCheckButton(parent, opts)
+	opts = opts or {}
+	local cb = CreateFrame("CheckButton", opts.name, parent, "UICheckButtonTemplate")
+	local sz = opts.size or 20
+	cb:SetSize(sz, sz)
+	cb.text = cb:CreateFontString(nil, "OVERLAY", opts.font or "GameFontHighlightSmall")
+	cb.text:SetPoint("LEFT", cb, "RIGHT", opts.textGap or 2, 0)
+	if opts.textWidth then
+		cb.text:SetWidth(opts.textWidth)
+		cb.text:SetJustifyH("LEFT")
+		cb.text:SetWordWrap(opts.wordWrap == true)
+	end
+	if opts.label then
+		cb.text:SetText(opts.label)
+	end
+	local hitW = opts.hitWidth
+	if not hitW then
+		local strW = math.floor((cb.text:GetStringWidth() or 80) + 6)
+		hitW = opts.maxHitWidth and math.min(opts.maxHitWidth, strW) or strW
+	end
+	cb:SetHitRectInsets(0, -math.max(0, hitW), 0, 0)
+	if opts.tooltipTitle or opts.tooltipText then
+		cb:SetScript("OnEnter", function(self)
+			local title = type(opts.tooltipTitle) == "function" and opts.tooltipTitle() or opts.tooltipTitle
+			local body = type(opts.tooltipText) == "function" and opts.tooltipText() or opts.tooltipText
+			if not title and not body then
+				return
+			end
+			GameTooltip:SetOwner(self, opts.tooltipAnchor or "ANCHOR_TOP")
+			if title then
+				GameTooltip:SetText(title, 1, 0.82, 0)
+			end
+			if body then
+				GameTooltip:AddLine(body, 0.9, 0.9, 0.9, true)
+			end
+			GameTooltip:Show()
+		end)
+		cb:SetScript("OnLeave", function()
+			GameTooltip:Hide()
+		end)
+	end
+	if opts.onClick then
+		cb:SetScript("OnClick", opts.onClick)
+	end
+	return cb
+end
+
+function ns.CreateDialogFrame(name, opts)
+	opts = opts or {}
+	local dlg = CreateFrame("Frame", name, opts.parent or UIParent, "BackdropTemplate")
+	dlg:SetSize(opts.width or 360, opts.height or 240)
+	dlg:SetPoint(opts.point or "CENTER", opts.relTo or UIParent, opts.relPoint or "CENTER", opts.x or 0, opts.y or 0)
+	dlg:SetFrameStrata(opts.strata or "DIALOG")
+	dlg:SetToplevel(true)
+	dlg:SetClampedToScreen(true)
+	dlg:SetMovable(true)
+	dlg:EnableMouse(true)
+	dlg:RegisterForDrag("LeftButton")
+	dlg:SetScript("OnDragStart", dlg.StartMoving)
+	dlg:SetScript("OnDragStop", dlg.StopMovingOrSizing)
+	ns.StylePanel(dlg, opts.bgR or 0.08, opts.bgG or 0.07, opts.bgB or 0.06, opts.bgA or 0.97, opts.brR, opts.brG, opts.brB, opts.brA)
+
+	if name and type(UISpecialFrames) == "table" then
+		local found = false
+		for _, v in ipairs(UISpecialFrames) do
+			if v == name then
+				found = true
+				break
+			end
+		end
+		if not found then
+			table.insert(UISpecialFrames, name)
+		end
+	end
+
+	local closeBtn = CreateFrame("Button", nil, dlg, "UIPanelCloseButton")
+	closeBtn:SetPoint("TOPRIGHT", -3, -3)
+	dlg.closeBtn = closeBtn
+
+	if opts.title then
+		dlg.title = dlg:CreateFontString(nil, "OVERLAY", opts.titleFont or "GameFontNormal")
+		dlg.title:SetPoint("TOPLEFT", 12, -10)
+		dlg.title:SetText(opts.title)
+	end
+
+	return dlg
+end
+
+function ns.CreateListScrollBar(listBox, opts)
+	opts = opts or {}
+	local sb = CreateFrame("Slider", nil, listBox, "BackdropTemplate")
+	sb:SetPoint("TOPRIGHT", listBox, "TOPRIGHT", opts.rightOff or -4, opts.topOff or -6)
+	sb:SetPoint("BOTTOMRIGHT", listBox, "BOTTOMRIGHT", opts.rightOff or -4, opts.bottomOff or 6)
+	sb:SetWidth(opts.width or 10)
+	sb:SetOrientation("VERTICAL")
+	sb:SetValueStep(1)
+	if sb.SetObeyStepOnDrag then
+		sb:SetObeyStepOnDrag(true)
+	end
+	sb:SetMinMaxValues(0, 0)
+	sb:SetValue(0)
+	sb:SetBackdrop({
+		bgFile = "Interface\\Buttons\\WHITE8X8",
+		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+		tile = true, tileSize = 8, edgeSize = 8,
+		insets = { left = 2, right = 2, top = 2, bottom = 2 },
+	})
+	sb:SetBackdropColor(0.02, 0.02, 0.02, 0.85)
+	sb:SetBackdropBorderColor(0.45, 0.36, 0.18, 0.8)
+	local thumb = sb:CreateTexture(nil, "ARTWORK")
+	thumb:SetColorTexture(0.85, 0.68, 0.22, 0.85)
+	thumb:SetSize(6, 28)
+	sb:SetThumbTexture(thumb)
+	sb.thumb = thumb
+	sb:EnableMouseWheel(true)
+	if opts.onWheel then
+		sb:SetScript("OnMouseWheel", function(_, delta)
+			opts.onWheel(delta)
+		end)
+	end
+	sb:SetScript("OnValueChanged", function(self, value)
+		if self._updating then
+			return
+		end
+		if opts.onValueChanged then
+			opts.onValueChanged(math.floor((value or 0) + 0.5))
+		end
+	end)
+	function sb:Sync(total, visible, offset)
+		local maxOff = math.max(0, (total or 0) - (visible or 1))
+		self._updating = true
+		self:SetMinMaxValues(0, maxOff)
+		self:SetValue(math.max(0, math.min(maxOff, offset or 0)))
+		self._updating = false
+		if maxOff > 0 then
+			self:Show()
+			local h = self:GetHeight() or 120
+			local ratio = math.min(1, (visible or 1) / math.max(1, total or 1))
+			self.thumb:SetHeight(math.max(18, math.floor(h * ratio)))
+		else
+			self:Hide()
+		end
+	end
+	sb:Hide()
+	return sb
+end
+
 -- Базовый кулдаун рецепта в секундах (0 если нет КД), по данным клиента
 function ns:GetRecipeBaseCooldown(recipeID)
 	if not recipeID or recipeID <= 0 then
