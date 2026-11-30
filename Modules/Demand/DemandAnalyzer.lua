@@ -6,6 +6,7 @@ local L = ns.L
 -- для избранных и отслеживаемых рецептов (горячие позиции vs висящие лоты)
 -------------------------------------------------------------------------------
 local MAX_DEMAND_ITEMS = 200
+local MAX_HISTORY_ENTRIES = 30
 local MIN_WINDOW_SEC = 30
 local MAX_WINDOW_SEC = 2400
 local AUTO_SCAN_INTERVAL = 180
@@ -295,6 +296,14 @@ function ns:RecordDemandOwnSale(itemID, qty)
 	PruneDemandStats(stats)
 end
 
+local function AppendDemandHistory(st, entry)
+	st.history = st.history or {}
+	st.history[#st.history + 1] = entry
+	while #st.history > MAX_HISTORY_ENTRIES do
+		table.remove(st.history, 1)
+	end
+end
+
 local function RecordBrowseObservation(itemID, curQty, curPrice, now)
 	local stats = EnsureDemandDB()
 	local st = stats[itemID]
@@ -306,6 +315,7 @@ local function RecordBrowseObservation(itemID, curQty, curPrice, now)
 	curQty = math.max(0, tonumber(curQty) or 0)
 	curPrice = (tonumber(curPrice) and curPrice > 0) and curPrice or nil
 
+	local histEntry
 	if st.lastTs and st.lastTs > 0 and st.lastQty ~= nil then
 		local dt = now - st.lastTs
 		if dt < MIN_WINDOW_SEC then
@@ -325,27 +335,40 @@ local function RecordBrowseObservation(itemID, curQty, curPrice, now)
 			if delta < 0 then
 				local rawDrop = -delta
 				local counted = rawDrop
+				local clamped = false
 				-- Защита от ложного всплеска при отмене огромного стека одним продавцом
 				if st.lastQty >= 20 and rawDrop > math.max(15, st.lastQty * 0.65)
 					and (not curPrice or not st.lastPrice or curPrice <= st.lastPrice)
 				then
 					counted = math.min(rawDrop, math.max(10, math.floor(st.lastQty * 0.25)))
+					clamped = true
 				end
 				st.unitsOut = (st.unitsOut or 0) + counted
+				histEntry = { ts = now, dt = dt, qty = curQty, price = curPrice, delta = delta, counted = counted, clamped = clamped or nil, kind = "drop" }
 			elseif curQty > 0 then
 				st.stagnantSec = (st.stagnantSec or 0) + dt
+				local undercut = false
 				if curPrice and st.lastPrice and curPrice < st.lastPrice then
 					st.undercuts = (st.undercuts or 0) + 1
+					undercut = true
 				end
+				histEntry = { ts = now, dt = dt, qty = curQty, price = curPrice, delta = delta, undercut = undercut or nil, kind = "flat" }
+			else
+				histEntry = { ts = now, dt = dt, qty = curQty, price = curPrice, delta = delta, kind = "empty" }
 			end
 		else
 			-- Прошло больше 40 мин: снимаем новую базовую точку
 			st.samples = (st.samples or 0) + 1
+			histEntry = { ts = now, dt = dt, qty = curQty, price = curPrice, kind = "reset" }
 		end
 	else
 		st.samples = (st.samples or 0) + 1
+		histEntry = { ts = now, qty = curQty, price = curPrice, kind = "init" }
 	end
 
+	if histEntry then
+		AppendDemandHistory(st, histEntry)
+	end
 	st.lastQty = curQty
 	st.liveQty = curQty
 	if curPrice then
