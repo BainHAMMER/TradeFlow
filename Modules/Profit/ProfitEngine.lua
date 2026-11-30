@@ -479,12 +479,22 @@ function ns:BuildProfitList(opts)
 			end
 			local ageDays = gphInfo and gphInfo.ageDays or GetMaxAuctionAgeDays(outItemID, evalSource, breakdown)
 			local passFresh = (not freshOnly) or (not ageDays or ageDays <= 3)
-			local passHot = true
-			if onlyHot then
-				local dInfo = (outItemID and outItemID > 0) and self:GetDemandInfo(outItemID) or nil
-				passHot = (dInfo ~= nil and dInfo.tier == "hot")
-			end
+			local dInfo = ((onlyHot or sortBy == "demand") and outItemID and outItemID > 0 and self.GetDemandInfo)
+				and self:GetDemandInfo(outItemID) or nil
+			local passHot = (not onlyHot) or (dInfo ~= nil and dInfo.tier == "hot")
 			if passFresh and passHot then
+				local demandWeight = 2
+				if dInfo then
+					if dInfo.tier == "hot" then
+						demandWeight = 4
+					elseif dInfo.tier == "warm" then
+						demandWeight = 3
+					elseif dInfo.tier == "slow" then
+						demandWeight = 1
+					elseif dInfo.tier == "cold" then
+						demandWeight = 0
+					end
+				end
 				local craftNow = 0
 				if not meta.isAlt and not meta.unlearnedSource and self.GetRecipeCraftCounts then
 					local direct, withCraft, _, _, withBank = self:GetRecipeCraftCounts(recipeID)
@@ -519,6 +529,7 @@ function ns:BuildProfitList(opts)
 						source = evalSource,
 						ageDays = ageDays,
 						craftNow = craftNow,
+						demandWeight = demandWeight,
 						gph = gphInfo and gphInfo.gph or nil,
 						gphCost = gphInfo and gphInfo.gphCost or nil,
 						gphProfit = gphInfo and gphInfo.gphProfit or nil,
@@ -533,7 +544,12 @@ function ns:BuildProfitList(opts)
 	end
 
 	table.sort(entries, function(a, b)
-		if sortBy == "gph" then
+		if sortBy == "demand" then
+			local da, db = a.demandWeight or 2, b.demandWeight or 2
+			if da ~= db then
+				return da > db
+			end
+		elseif sortBy == "gph" then
 			local ga, gb = a.gph or -1, b.gph or -1
 			if ga ~= gb then
 				return ga > gb

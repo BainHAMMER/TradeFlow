@@ -421,7 +421,7 @@ ns.Locales.en = {
 	["PLANNER_QUEUE_ALL_TIP"] = "Queues the entire calculated leveling route.",
 	["PLANNER_RESET_SKIPS_TIP"] = "Restores all recipes previously excluded from the route with the X button.",
 	["PROFIT_CHANNEL_TIP"] = "Sales channel for crafted output:\n- All channels: best of AH, vendor, and disenchant.\n- Reliable: vendor sell or disenchant only (no AH wait).\n- Auction: AH sales only (-5% cut).\nLeft-click: next, Right-click: previous.",
-	["PROFIT_SORT_TIP"] = "Sort profitable recipes by:\n- Profit: net profit per craft.\n- Gold/hr: profit adjusted for cast time.\n- Margin %: ROI (profit / craft cost).\n- Craftable: how many you can craft from owned mats.\nLeft-click: next, Right-click: previous.",
+	["PROFIT_SORT_TIP"] = "Sort profitable recipes by:\n- Profit: net profit per craft.\n- Gold/hr: profit adjusted for cast time.\n- Demand: hot & liquid items on top, stagnant items at the bottom.\n- Margin %: ROI (profit / craft cost).\n- Craftable: how many you can craft from owned mats.\nLeft-click: next, Right-click: previous.",
 	["PROFIT_PROF_TIP"] = "Filter by profession (or all professions).\nLeft-click: next, Right-click: previous.",
 	["PROFIT_FRESH_TIP"] = "Hide recipes with stale auction prices (older than 7 days) so estimates reflect recent scans.",
 	["PROFIT_ONLY_OWNED_TIP"] = "Show only recipes whose reagents are already in your bags (or bank).",
@@ -441,7 +441,7 @@ ns.Locales.en = {
 	["DEMAND_CLEAR_TIP"] = "Clears collected demand stats and extra watched items (Favorites stay tracked).",
 	["DEMAND_AUTO_CB"] = "Auto (3m)",
 	["DEMAND_AUTO_TIP"] = "Automatically samples AH demand every 3 minutes while the Auction House is open (pauses while selling or during Sniper scans).",
-	["DEMAND_STATUS_IDLE"] = "Tracking: %d | Favorites are tracked automatically. Middle-click: price chart.",
+	["DEMAND_STATUS_IDLE"] = "Tracking: %d (Favorites + Top AH Profit) | Middle-click: price chart.",
 	["DEMAND_STATUS_SCANNING"] = "Sampling Auction House volumes...",
 	["DEMAND_EMPTY"] = "No tracked recipes yet. Favorite recipes (Right-click) or click '+ Top 20'.",
 	["DEMAND_NEED_AH"] = "Open the Auction House to sample demand.",
@@ -465,5 +465,6 @@ ns.Locales.en = {
 	["DEMAND_ADD_ALREADY"] = "Demand: %s is already being monitored.",
 	["PROFIT_ONLY_HOT"] = "Hot only",
 	["PROFIT_ONLY_HOT_TIP"] = "Show only recipes with 'Hot' demand status according to the Demand Analyzer.",
+	["PROFIT_SORT_DEMAND"] = "Sort: Demand",
 }
 

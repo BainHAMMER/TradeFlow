@@ -24,6 +24,7 @@ local activeDemandBatch = nil
 local demandBatchToken = 0
 local autoScanTimer = nil
 local autoScanGen = 0
+local lastDemandScanAt = 0
 
 local function IsDemandEnabled()
 	return ns.IsModuleEnabled and ns:IsModuleEnabled("demand")
@@ -76,7 +77,7 @@ function ns:IsDemandScanActive()
 end
 
 function ns:IsDemandAutoScanEnabled()
-	return IsDemandEnabled() and (self.db and self.db.options and self.db.options.demandAutoScan == true)
+	return IsDemandEnabled() and (not self.db or not self.db.options or self.db.options.demandAutoScan ~= false)
 end
 
 local function CancelAutoScanTimer()
@@ -87,7 +88,7 @@ local function CancelAutoScanTimer()
 	autoScanTimer = nil
 end
 
-local function ScheduleNextDemandAutoScan()
+local function ScheduleNextDemandAutoScan(delayOverride)
 	CancelAutoScanTimer()
 	if not ns:IsDemandAutoScanEnabled() or not (ns.IsAuctionHouseOpen and ns.IsAuctionHouseOpen()) then
 		return
@@ -95,8 +96,9 @@ local function ScheduleNextDemandAutoScan()
 	if not (C_Timer and C_Timer.NewTimer) then
 		return
 	end
+	local delay = tonumber(delayOverride) or AUTO_SCAN_INTERVAL
 	local gen = autoScanGen
-	autoScanTimer = C_Timer.NewTimer(AUTO_SCAN_INTERVAL, function()
+	autoScanTimer = C_Timer.NewTimer(delay, function()
 		if gen ~= autoScanGen then
 			return
 		end
@@ -105,11 +107,21 @@ local function ScheduleNextDemandAutoScan()
 			return
 		end
 		if IsOnAuctionSellTab() or (ns.IsSnipeBatchActive and ns:IsSnipeBatchActive()) or (InCombatLockdown and InCombatLockdown()) then
-			ScheduleNextDemandAutoScan()
+			ScheduleNextDemandAutoScan(4)
 			return
 		end
 		ns:RunDemandScan(true)
 	end)
+end
+
+local function ScheduleInitialDemandScanOnAhOpen()
+	local now = time and time() or 0
+	local elapsed = now - (lastDemandScanAt or 0)
+	if elapsed >= MIN_WINDOW_SEC then
+		ScheduleNextDemandAutoScan(1.8)
+	else
+		ScheduleNextDemandAutoScan(math.max(4, MIN_WINDOW_SEC - elapsed + 1))
+	end
 end
 
 function ns:SetDemandAutoScanEnabled(enabled)
@@ -117,7 +129,7 @@ function ns:SetDemandAutoScanEnabled(enabled)
 		self.db.options.demandAutoScan = enabled and true or false
 	end
 	if enabled then
-		ScheduleNextDemandAutoScan()
+		ScheduleInitialDemandScanOnAhOpen()
 	else
 		CancelAutoScanTimer()
 	end
@@ -127,7 +139,7 @@ function ns:SetDemandAutoScanEnabled(enabled)
 	end
 end
 
--- Собирает список отслеживаемых предметов: все избранные рецепты (с outputItemID) + вручную добавленные (demandWatch)
+-- Собирает список отслеживаемых предметов: избранное + ручной список + авто-добор топ профитных рецептов АХ (до 100 шт. в 1 батч)
 function ns:GetDemandTrackedItems()
 	local _, watch = EnsureDemandDB()
 	local byItem = {}
@@ -167,11 +179,38 @@ function ns:GetDemandTrackedItems()
 		end
 	end
 
-	-- 2. Явно добавленные в список анализатора спроса
+	-- 2. Явно добавленные в список анализатора спроса (watch[itemID] == false означает скрытый кнопкой X авто-предмет)
 	for itemID, meta in pairs(watch) do
-		if type(itemID) == "number" and itemID > 0 then
+		if type(itemID) == "number" and itemID > 0 and meta ~= false then
 			local rID = (type(meta) == "table" and meta.recipeID) or nil
 			AddItem(itemID, rID, false)
+		end
+	end
+
+	-- 3. Авто-добор прибыльных рецептов АХ до лимита 1 батч-запроса (100 позиций)
+	if #list < BATCH_CHUNK_SIZE and self.BuildProfitList then
+		local pMod = self.modules and self.modules.byId and self.modules.byId["profit"]
+		local base = (pMod and pMod.GetFilters and pMod:GetFilters()) or {}
+		local profList = self:BuildProfitList({
+			channel = "ah",
+			sortBy = "profit",
+			profFilter = 0,
+			onlyOwned = false,
+			onlyHot = false,
+			includeAlts = base.includeAlts == true,
+			freshOnly = false,
+			includeTrainer = base.includeTrainer == true,
+			includeVendor = base.includeVendor == true,
+			includeOther = base.includeOther == true,
+		}) or {}
+		for _, e in ipairs(profList) do
+			if #list >= BATCH_CHUNK_SIZE then
+				break
+			end
+			local iid = e.outItemID
+			if iid and iid > 0 and (e.profit or 0) > 0 and watch[iid] ~= false and not byItem[iid] then
+				AddItem(iid, e.recipeID, false)
+			end
 		end
 	end
 
@@ -183,7 +222,7 @@ function ns:AddDemandWatchItem(itemID, recipeID)
 		return false
 	end
 	local _, watch = EnsureDemandDB()
-	if not watch[itemID] then
+	if type(watch[itemID]) ~= "table" then
 		watch[itemID] = {
 			recipeID = recipeID,
 			addedAt = time and time() or 0,
@@ -234,16 +273,14 @@ function ns:RemoveDemandWatchItem(itemID)
 		return false
 	end
 	local stats, watch = EnsureDemandDB()
-	local removed = false
-	if watch[itemID] then
-		watch[itemID] = nil
-		removed = true
-	end
+	watch[itemID] = false
 	if stats[itemID] then
 		stats[itemID] = nil
-		removed = true
 	end
-	return removed
+	if self.InvalidateProfitCache then
+		self.InvalidateProfitCache()
+	end
+	return true
 end
 
 function ns:ImportTopProfitToDemand(limit)
@@ -537,6 +574,7 @@ local function FinishDemandBatch(aborted)
 	end
 	if b and not aborted then
 		local now = time and time() or 0
+		lastDemandScanAt = now
 		for itemID in pairs(b.expected) do
 			local res = b.results[itemID]
 			if res then
@@ -689,7 +727,7 @@ end
 evFrame:SetScript("OnEvent", function(_, event, arg1)
 	if event == "AUCTION_HOUSE_SHOW" then
 		if ns:IsDemandAutoScanEnabled() then
-			ScheduleNextDemandAutoScan()
+			ScheduleInitialDemandScanOnAhOpen()
 		end
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		CancelAutoScanTimer()
@@ -717,7 +755,7 @@ end)
 
 function DemandMod:OnEnable()
 	if ns:IsDemandAutoScanEnabled() and ns.IsAuctionHouseOpen and ns.IsAuctionHouseOpen() then
-		ScheduleNextDemandAutoScan()
+		ScheduleInitialDemandScanOnAhOpen()
 	end
 	local pMod = ns.modules and ns.modules.byId and ns.modules.byId["profit"]
 	if pMod and pMod.view and pMod.view:IsVisible() and pMod.OnRefresh then

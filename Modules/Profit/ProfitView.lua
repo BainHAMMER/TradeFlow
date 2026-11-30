@@ -8,7 +8,7 @@ local ROW_H = 27
 local VISIBLE_ROWS = 8
 local PROFIT_VISIBLE_ROWS = 7
 local CHANNELS = { "all", "safe", "ah" }
-local SORTS = { "profit", "gph", "margin", "craftable" }
+local SORTS = { "profit", "gph", "demand", "margin", "craftable" }
 
 local function GetVisibleRows(f)
 	return (f and (f.subMode == "profit" or f.subMode == "demand")) and PROFIT_VISIBLE_ROWS or VISIBLE_ROWS
@@ -1716,6 +1716,7 @@ function ProfitMod:OnRefresh()
 	f.channelBtn:SetText(L[chKey])
 
 	local sortKey = (filters.sortBy == "gph" and "PROFIT_SORT_GPH")
+		or (filters.sortBy == "demand" and "PROFIT_SORT_DEMAND")
 		or (filters.sortBy == "margin" and "PROFIT_SORT_MARGIN")
 		or (filters.sortBy == "craftable" and "PROFIT_SORT_CRAFTABLE")
 		or "PROFIT_SORT_PROFIT"
