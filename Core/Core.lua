@@ -761,6 +761,16 @@ function ns:ShowItemTooltip(owner, itemID, extraLinesFn)
 		extraLinesFn(GameTooltip)
 	end
 	GameTooltip:AddLine(" ")
+	local dInfo = itemID and itemID > 0 and self.GetDemandInfo and self:GetDemandInfo(itemID)
+	if dInfo and (dInfo.rank or 0) > 0 then
+		GameTooltip:AddLine(string.format(
+			L["DEMAND_TOOLTIP_FMT"],
+			dInfo.colorHex or "|cffffffff",
+			dInfo.label or "",
+			dInfo.ratePerHour or 0,
+			dInfo.scans or 0
+		), 0.9, 0.9, 0.9, true)
+	end
 	GameTooltip:AddLine(L["SHIFT_CLICK_HINT"], 0.55, 0.75, 1.0, true)
 	GameTooltip:Show()
 end
@@ -844,6 +854,16 @@ function ns:ShowRecipeTooltip(owner, recipeID)
 		if baseCd > 0 then
 			GameTooltip:AddLine(string.format(L["RECIPE_BASE_COOLDOWN_TIP"], ns.FormatCooldown(baseCd)), 1.0, 0.78, 0.30, true)
 		end
+	end
+	local dInfo = outItemID and outItemID > 0 and self.GetDemandInfo and self:GetDemandInfo(outItemID)
+	if dInfo and (dInfo.rank or 0) > 0 then
+		GameTooltip:AddLine(string.format(
+			L["DEMAND_TOOLTIP_FMT"],
+			dInfo.colorHex or "|cffffffff",
+			dInfo.label or "",
+			dInfo.ratePerHour or 0,
+			dInfo.scans or 0
+		), 0.9, 0.9, 0.9, true)
 	end
 	GameTooltip:AddLine(L["SHIFT_CLICK_HINT"], 0.55, 0.75, 1.0, true)
 	GameTooltip:AddLine(L["FAVORITE_RCLICK_HINT"], 0.65, 0.90, 0.65, true)

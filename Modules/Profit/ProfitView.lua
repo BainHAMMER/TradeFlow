@@ -128,14 +128,17 @@ function ProfitMod:CreateView(parent)
 	subBar:SetPoint("TOPRIGHT", -8, -2)
 	subBar:SetHeight(24)
 
-	local subProfitBtn = ns.CreateTabButton(subBar, 148, 22, L["PROFIT_SUBTAB_SCAN"])
+	local subProfitBtn = ns.CreateTabButton(subBar, 132, 22, L["PROFIT_SUBTAB_SCAN"])
 	subProfitBtn:SetPoint("TOPLEFT", 0, 0)
 
-	local subSniperBtn = ns.CreateTabButton(subBar, 124, 22, string.format(L["PROFIT_SUBTAB_SNIPER"], 0))
+	local subSniperBtn = ns.CreateTabButton(subBar, 116, 22, string.format(L["PROFIT_SUBTAB_SNIPER"], 0))
 	subSniperBtn:SetPoint("LEFT", subProfitBtn, "RIGHT", 6, 0)
 
-	local subLogBtn = ns.CreateTabButton(subBar, 112, 22, string.format(L["PROFIT_SUBTAB_LOG"], 0))
+	local subLogBtn = ns.CreateTabButton(subBar, 104, 22, string.format(L["PROFIT_SUBTAB_LOG"], 0))
 	subLogBtn:SetPoint("LEFT", subSniperBtn, "RIGHT", 6, 0)
+
+	local subDemandBtn = ns.CreateTabButton(subBar, 116, 22, string.format(L["PROFIT_SUBTAB_DEMAND"], 0))
+	subDemandBtn:SetPoint("LEFT", subLogBtn, "RIGHT", 6, 0)
 
 	local function SelectSubMode(mode)
 		f.subMode = mode
@@ -146,18 +149,22 @@ function ProfitMod:CreateView(parent)
 		ns.SetTabButtonActive(subProfitBtn, mode == "profit")
 		ns.SetTabButtonActive(subSniperBtn, mode == "sniper")
 		ns.SetTabButtonActive(subLogBtn, mode == "log")
+		ns.SetTabButtonActive(subDemandBtn, mode == "demand")
 		ProfitMod:OnRefresh()
 	end
 	subProfitBtn:SetScript("OnClick", function() SelectSubMode("profit") end)
 	subSniperBtn:SetScript("OnClick", function() SelectSubMode("sniper") end)
 	subLogBtn:SetScript("OnClick", function() SelectSubMode("log") end)
+	subDemandBtn:SetScript("OnClick", function() SelectSubMode("demand") end)
 	f.subProfitBtn = subProfitBtn
 	f.subSniperBtn = subSniperBtn
 	f.subLogBtn = subLogBtn
+	f.subDemandBtn = subDemandBtn
 	f.SelectSubMode = SelectSubMode
 	ns.SetTabButtonActive(subProfitBtn, true)
 	ns.SetTabButtonActive(subSniperBtn, false)
 	ns.SetTabButtonActive(subLogBtn, false)
+	ns.SetTabButtonActive(subDemandBtn, false)
 
 	local top = CreateFrame("Frame", nil, f)
 	top:SetPoint("TOPLEFT", 8, -28)
@@ -636,6 +643,69 @@ function ProfitMod:CreateView(parent)
 	end)
 	pendingRow:SetScript("OnLeave", GameTooltip_Hide)
 
+	local demandTop = CreateFrame("Frame", nil, f)
+	demandTop:SetPoint("TOPLEFT", 8, -28)
+	demandTop:SetPoint("TOPRIGHT", -8, -28)
+	demandTop:SetHeight(44)
+	demandTop:Hide()
+	f.demandTop = demandTop
+
+	local demandScanBtn = CreateFrame("Button", nil, demandTop, "UIPanelButtonTemplate")
+	demandScanBtn:SetSize(104, 20)
+	demandScanBtn:SetPoint("TOPLEFT", 0, -1)
+	demandScanBtn:SetText(L["DEMAND_SCAN_BTN"])
+	ns.AttachTooltip(demandScanBtn, L["DEMAND_SCAN_BTN"], L["DEMAND_SCAN_TIP"])
+	demandScanBtn:SetScript("OnClick", function()
+		if ns.RunDemandScan then
+			ns:RunDemandScan(false)
+		end
+	end)
+	f.demandScanBtn = demandScanBtn
+
+	local demandImportBtn = CreateFrame("Button", nil, demandTop, "UIPanelButtonTemplate")
+	demandImportBtn:SetSize(108, 20)
+	demandImportBtn:SetPoint("LEFT", demandScanBtn, "RIGHT", 4, 0)
+	demandImportBtn:SetText(L["DEMAND_IMPORT_TOP"])
+	ns.AttachTooltip(demandImportBtn, L["DEMAND_IMPORT_TOP"], L["DEMAND_IMPORT_TOP_TIP"])
+	demandImportBtn:SetScript("OnClick", function()
+		if ns.ImportTopProfitToDemand then
+			ns:ImportTopProfitToDemand(20)
+		end
+	end)
+	f.demandImportBtn = demandImportBtn
+
+	local demandClearBtn = CreateFrame("Button", nil, demandTop, "UIPanelButtonTemplate")
+	demandClearBtn:SetSize(72, 20)
+	demandClearBtn:SetPoint("LEFT", demandImportBtn, "RIGHT", 4, 0)
+	demandClearBtn:SetText(L["QUEUE_CLEAR"])
+	ns.AttachTooltip(demandClearBtn, L["QUEUE_CLEAR"], L["DEMAND_CLEAR_TIP"])
+	demandClearBtn:SetScript("OnClick", function()
+		if ns.ClearDemandStats then
+			ns:ClearDemandStats()
+		end
+	end)
+
+	local cbDemandAuto = ns.CreateCheckButton(demandTop, {
+		label = L["DEMAND_AUTO_CB"],
+		maxHitWidth = 140,
+		tooltipTitle = L["DEMAND_AUTO_CB"],
+		tooltipText = L["DEMAND_AUTO_TIP"],
+		onClick = function(self)
+			if ns.SetDemandAutoScanEnabled then
+				ns:SetDemandAutoScanEnabled(self:GetChecked() and true or false)
+			end
+		end,
+	})
+	cbDemandAuto:SetPoint("LEFT", demandClearBtn, "RIGHT", 8, 0)
+	f.cbDemandAuto = cbDemandAuto
+
+	local demandStatusText = demandTop:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	demandStatusText:SetPoint("TOPLEFT", 2, -26)
+	demandStatusText:SetPoint("RIGHT", -2, 0)
+	demandStatusText:SetJustifyH("LEFT")
+	demandStatusText:SetWordWrap(false)
+	f.demandStatusText = demandStatusText
+
 	local listBox = CreateFrame("Frame", nil, f, "BackdropTemplate")
 	listBox:SetPoint("TOPLEFT", 8, -78)
 	listBox:SetPoint("BOTTOMRIGHT", -8, 6)
@@ -798,7 +868,13 @@ function ProfitMod:CreateView(parent)
 		row.delBtn:SetText("X")
 		row.delBtn:SetScript("OnClick", function()
 			local e = row.entryData
-			if e and e.itemID and ns.RemoveSnipeTarget then
+			if not e or not e.itemID then
+				return
+			end
+			if f.subMode == "demand" and ns.RemoveDemandWatchItem then
+				ns:RemoveDemandWatchItem(e.itemID)
+				ProfitMod:OnRefresh()
+			elseif ns.RemoveSnipeTarget then
 				ns:RemoveSnipeTarget(e.itemID)
 			end
 		end)
@@ -910,9 +986,31 @@ function ProfitMod:CreateView(parent)
 				return
 			end
 			if button == "MiddleButton" then
-				local chartItem = (f.subMode == "sniper" and e.itemID) or e.outItemID or e.itemID
+				local chartItem = ((f.subMode == "sniper" or f.subMode == "demand") and e.itemID) or e.outItemID or e.itemID
 				if chartItem and chartItem > 0 and ns.ShowPriceChartForItem then
 					ns:ShowPriceChartForItem(chartItem, e.craftCost)
+				end
+				return
+			end
+			if f.subMode == "demand" then
+				if ns:HandleItemClick(e.itemID, e.recipeID) then
+					return
+				end
+				if e.recipeID then
+					local rec = ns.GetRecipeRecord and ns:GetRecipeRecord(e.recipeID)
+					local sl = rec and rec.skillLine
+					if sl and ns.playerProfessions[sl] then
+						if ns.mainFrame and ns.mainFrame.SelectTopTab then
+							ns.mainFrame.SelectTopTab("details", true)
+						end
+						if sl ~= ns.currentSkillLine and ns.SwitchToProfession then
+							ns.preserveSelectedRecipe = true
+							ns:SwitchToProfession(sl, e.recipeID)
+							ns.preserveSelectedRecipe = false
+						elseif ns.SelectRecipeID then
+							ns:SelectRecipeID(e.recipeID)
+						end
+					end
 				end
 				return
 			end
@@ -1042,8 +1140,12 @@ function ProfitMod:RenderRows()
 	local list = f.entries or {}
 	local isSniper = (f.subMode == "sniper")
 	local isLog = (f.subMode == "log")
+	local isDemand = (f.subMode == "demand")
 	local logMode = isLog and (ns.GetProfitLogMode and ns:GetProfitLogMode() or "craft") or nil
-	f.emptyLabel:SetText(isSniper and L["SNIPE_EMPTY"] or (isLog and ((logMode == "cashflow") and L["PROFIT_LOG_CASH_EMPTY"] or L["PROFIT_LOG_EMPTY"]) or L["PROFIT_EMPTY"]))
+	f.emptyLabel:SetText(isDemand and L["DEMAND_EMPTY"]
+		or (isSniper and L["SNIPE_EMPTY"]
+		or (isLog and ((logMode == "cashflow") and L["PROFIT_LOG_CASH_EMPTY"] or L["PROFIT_LOG_EMPTY"])
+		or L["PROFIT_EMPTY"])))
 	f.emptyLabel:SetShown(#list == 0)
 
 	local visRows = GetVisibleRows(f)
@@ -1056,7 +1158,47 @@ function ProfitMod:RenderRows()
 		row.entryData = e
 		if e then
 			row:Show()
-			if isLog then
+			if isDemand then
+				local name, icon, _, _, _, hex = ns:GetItemDisplay(e.itemID)
+				row.icon:SetTexture(icon)
+				row.enableCb:Hide()
+				row.icon:ClearAllPoints()
+				row.icon:SetPoint("LEFT", 4, 0)
+				local favPrefix = (e.isFavorite and ns.GetFavoriteIconMarkup) and ns:GetFavoriteIconMarkup() or ""
+				row.title:SetText(string.format("%s%s%s|r", favPrefix, hex or "|cffffffff", name))
+				local d = e.demand or {}
+				local qtyStr = (d.lastQty ~= nil) and tostring(d.lastQty) or "-"
+				local subStr = string.format(L["DEMAND_ROW_SUB"], qtyStr, d.scans or 0, d.undercuts or 0)
+				if (d.ownSoldUnits or 0) > 0 then
+					subStr = subStr .. " | " .. string.format(L["DEMAND_OWN_SOLD"], d.ownSoldUnits)
+				end
+				row.sub:SetText(subStr)
+				row.delBtn:Show()
+				row.snipeBtn:Hide()
+				row.queueBtn:Hide()
+				row.findBtn:Hide()
+				row.resetPinBtn:Hide()
+				if row.priceBox:HasFocus() then
+					row.priceBox:ClearFocus()
+				end
+				row.priceBox:Hide()
+				row.profitText:ClearAllPoints()
+				row.profitText:SetPoint("RIGHT", row.delBtn, "LEFT", -8, 6)
+				row.profitText:SetText((d.colorHex or "|cff888888") .. (d.label or L["DEMAND_TIER_NONE"]) .. "|r")
+				row.marginText:ClearAllPoints()
+				row.marginText:SetPoint("RIGHT", row.delBtn, "LEFT", -8, -6)
+				if (d.rank or 0) > 0 then
+					row.marginText:SetText(string.format("|cffaaaaaa~%.1f%s|r", d.ratePerHour or 0, L["DEMAND_PER_HOUR"]))
+				else
+					row.marginText:SetText("")
+				end
+				row.title:ClearAllPoints()
+				row.title:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 6, -1)
+				row.title:SetPoint("RIGHT", row.profitText, "LEFT", -8, 0)
+				row.sub:ClearAllPoints()
+				row.sub:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 6, 1)
+				row.sub:SetPoint("RIGHT", row.marginText, "LEFT", -8, 0)
+			elseif isLog then
 				local timeStr = (date and e.ts and e.ts > 0) and date("%H:%M", e.ts) or ""
 				local charTag = (e.charKey and e.charKey ~= "" and e.charKey ~= ns:CharKey())
 					and (" |cff66ccff[" .. e.charKey .. "]|r") or ""
@@ -1257,6 +1399,10 @@ function ProfitMod:RenderRows()
 				local dispProfit = useGph and (e.gphProfit or e.profit) or e.profit
 
 				local srcText = FormatChannelTag(e.source, e.ageDays)
+				local dInfo = e.outItemID and ns.GetDemandInfo and ns:GetDemandInfo(e.outItemID)
+				if dInfo and (dInfo.rank or 0) > 0 and dInfo.shortTag ~= "" then
+					srcText = srcText .. " | " .. dInfo.colorHex .. dInfo.shortTag .. "|r"
+				end
 				row.sub:SetText(string.format(L["PROFIT_SUB_FMT"], srcText, ns.FormatMoney(dispCost), ns.FormatMoney(e.outputValue)))
 				local anchorRight = (not e.isAlt) and row.queueBtn or row.snipeBtn
 				row.profitText:ClearAllPoints()
@@ -1306,14 +1452,75 @@ function ProfitMod:OnRefresh()
 	local activeLog = (ns.realmDB and ((logMode == "cashflow") and ns.realmDB.cashflowLog or ns.realmDB.profitLog)) or {}
 	f.subLogBtn:SetText(string.format(L["PROFIT_SUBTAB_LOG"], #activeLog))
 
+	local demandEnabled = ns.IsModuleEnabled and ns:IsModuleEnabled("demand")
+	if f.subDemandBtn then
+		f.subDemandBtn:SetShown(demandEnabled)
+		if demandEnabled then
+			local tracked = ns.GetDemandTrackedItems and ns:GetDemandTrackedItems() or {}
+			f.subDemandBtn:SetText(string.format(L["PROFIT_SUBTAB_DEMAND"], #tracked))
+		elseif f.subMode == "demand" then
+			f.subMode = "profit"
+			ns.SetTabButtonActive(f.subProfitBtn, true)
+			ns.SetTabButtonActive(f.subDemandBtn, false)
+		end
+	end
+
 	local isSniper = (f.subMode == "sniper")
 	local isLog = (f.subMode == "log")
-	f.profitTop:SetShown(not isSniper and not isLog)
+	local isDemand = (f.subMode == "demand")
+	f.profitTop:SetShown(not isSniper and not isLog and not isDemand)
 	f.sniperTop:SetShown(isSniper)
 	f.logTop:SetShown(isLog)
+	if f.demandTop then
+		f.demandTop:SetShown(isDemand)
+	end
 	f.listBox:ClearAllPoints()
-	f.listBox:SetPoint("TOPLEFT", 8, isLog and -76 or (isSniper and -78 or -98))
+	f.listBox:SetPoint("TOPLEFT", 8, (isLog or isDemand) and -76 or (isSniper and -78 or -98))
 	f.listBox:SetPoint("BOTTOMRIGHT", -8, 6)
+
+	if isDemand then
+		if f.cbDemandAuto then
+			f.cbDemandAuto:SetChecked(ns.IsDemandAutoScanEnabled and ns:IsDemandAutoScanEnabled() or false)
+		end
+		local tracked = ns.GetDemandTrackedItems and ns:GetDemandTrackedItems() or {}
+		local rows = {}
+		for _, t in ipairs(tracked) do
+			local d = ns.GetDemandInfo and ns:GetDemandInfo(t.itemID) or {}
+			rows[#rows + 1] = {
+				itemID = t.itemID,
+				recipeID = t.recipeID,
+				isFavorite = t.isFavorite,
+				demand = d,
+			}
+		end
+		table.sort(rows, function(a, b)
+			local da, db = a.demand or {}, b.demand or {}
+			if (da.rank or 0) ~= (db.rank or 0) then
+				return (da.rank or 0) > (db.rank or 0)
+			end
+			if (da.ratePerHour or 0) ~= (db.ratePerHour or 0) then
+				return (da.ratePerHour or 0) > (db.ratePerHour or 0)
+			end
+			if (da.scans or 0) ~= (db.scans or 0) then
+				return (da.scans or 0) > (db.scans or 0)
+			end
+			return (a.itemID or 0) < (b.itemID or 0)
+		end)
+		if f.demandStatusText then
+			if ns.IsDemandScanActive and ns:IsDemandScanActive() then
+				f.demandStatusText:SetText("|cffffd100" .. L["DEMAND_STATUS_SCANNING"] .. "|r")
+			else
+				f.demandStatusText:SetText(string.format(L["DEMAND_STATUS_IDLE"], #rows))
+			end
+		end
+		f.entries = rows
+		local maxOff = math.max(0, #f.entries - VISIBLE_ROWS)
+		if f.offset > maxOff then
+			f.offset = maxOff
+		end
+		self:RenderRows()
+		return
+	end
 
 	if isLog then
 		local summary = ns.GetProfitLogSummary and ns:GetProfitLogSummary(f.logPeriod or "today", logMode) or { entries = {}, craftsTotal = 0, opsTotal = 0, profit = 0 }

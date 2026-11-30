@@ -1,0 +1,587 @@
+local _, ns = ...
+local L = ns.L
+
+-------------------------------------------------------------------------------
+-- Модуль «Анализатор спроса»: периодический батч-замер объёма и цен на АХ
+-- для избранных и отслеживаемых рецептов (горячие позиции vs висящие лоты)
+-------------------------------------------------------------------------------
+local MAX_DEMAND_ITEMS = 200
+local MIN_WINDOW_SEC = 60
+local MAX_WINDOW_SEC = 2400
+local AUTO_SCAN_INTERVAL = 180
+local BATCH_CHUNK_SIZE = 100
+
+local DemandMod = {
+	id = "demand",
+	optionKey = "modDemandEnabled",
+	settingsLabelKey = "OPT_MOD_DEMAND",
+	settingsTipKey = "OPT_MOD_DEMAND_TIP",
+	defaultEnabled = true,
+}
+
+local activeDemandBatch = nil
+local demandBatchToken = 0
+local autoScanTimer = nil
+local autoScanGen = 0
+
+local function IsDemandEnabled()
+	return ns.IsModuleEnabled and ns:IsModuleEnabled("demand")
+end
+
+local function EnsureDemandDB()
+	if not ns.realmDB then
+		return {}, {}
+	end
+	ns.realmDB.demandStats = ns.realmDB.demandStats or {}
+	ns.realmDB.demandWatch = ns.realmDB.demandWatch or {}
+	return ns.realmDB.demandStats, ns.realmDB.demandWatch
+end
+
+local function PruneDemandStats(stats)
+	local count = 0
+	for _ in pairs(stats) do
+		count = count + 1
+	end
+	if count <= MAX_DEMAND_ITEMS then
+		return
+	end
+	local arr = {}
+	for id, st in pairs(stats) do
+		arr[#arr + 1] = { id = id, ts = (type(st) == "table" and tonumber(st.lastUpdated)) or 0 }
+	end
+	table.sort(arr, function(a, b) return a.ts < b.ts end)
+	local toDrop = count - MAX_DEMAND_ITEMS
+	for i = 1, toDrop do
+		stats[arr[i].id] = nil
+	end
+end
+
+local function IsOnAuctionSellTab()
+	if AuctionHouseFrame and AuctionHouseFrame:IsShown() then
+		local dm = AuctionHouseFrame.displayMode
+		local modes = AuctionHouseFrameDisplayMode
+		if modes and dm and (dm == modes.ItemSell or dm == modes.CommoditiesSell or dm == modes.Auctions) then
+			return true
+		end
+	end
+	if AuctionatorSellingFrame and AuctionatorSellingFrame:IsVisible() then
+		return true
+	end
+	return false
+end
+
+function ns:IsDemandScanActive()
+	return activeDemandBatch ~= nil
+end
+
+function ns:IsDemandAutoScanEnabled()
+	return IsDemandEnabled() and (self.db and self.db.options and self.db.options.demandAutoScan == true)
+end
+
+local function CancelAutoScanTimer()
+	autoScanGen = autoScanGen + 1
+	if autoScanTimer and autoScanTimer.Cancel then
+		autoScanTimer:Cancel()
+	end
+	autoScanTimer = nil
+end
+
+local function ScheduleNextDemandAutoScan()
+	CancelAutoScanTimer()
+	if not ns:IsDemandAutoScanEnabled() or not (ns.IsAuctionHouseOpen and ns.IsAuctionHouseOpen()) then
+		return
+	end
+	if not (C_Timer and C_Timer.NewTimer) then
+		return
+	end
+	local gen = autoScanGen
+	autoScanTimer = C_Timer.NewTimer(AUTO_SCAN_INTERVAL, function()
+		if gen ~= autoScanGen then
+			return
+		end
+		autoScanTimer = nil
+		if not ns:IsDemandAutoScanEnabled() or not (ns.IsAuctionHouseOpen and ns.IsAuctionHouseOpen()) then
+			return
+		end
+		if IsOnAuctionSellTab() or (ns.IsSnipeBatchActive and ns:IsSnipeBatchActive()) or (InCombatLockdown and InCombatLockdown()) then
+			ScheduleNextDemandAutoScan()
+			return
+		end
+		ns:RunDemandScan(true)
+	end)
+end
+
+function ns:SetDemandAutoScanEnabled(enabled)
+	if self.db and self.db.options then
+		self.db.options.demandAutoScan = enabled and true or false
+	end
+	if enabled then
+		ScheduleNextDemandAutoScan()
+	else
+		CancelAutoScanTimer()
+	end
+	local pMod = self.modules and self.modules.byId and self.modules.byId["profit"]
+	if pMod and pMod.view and pMod.view:IsVisible() and pMod.OnRefresh then
+		pMod:OnRefresh()
+	end
+end
+
+-- Собирает список отслеживаемых предметов: все избранные рецепты (с outputItemID) + вручную добавленные (demandWatch)
+function ns:GetDemandTrackedItems()
+	local _, watch = EnsureDemandDB()
+	local byItem = {}
+	local list = {}
+
+	local function AddItem(itemID, recipeID, isFavorite)
+		if not (itemID and itemID > 0) then
+			return
+		end
+		if not byItem[itemID] then
+			local entry = {
+				itemID = itemID,
+				recipeID = recipeID,
+				isFavorite = isFavorite and true or false,
+			}
+			byItem[itemID] = entry
+			list[#list + 1] = entry
+		else
+			if isFavorite then
+				byItem[itemID].isFavorite = true
+			end
+			if not byItem[itemID].recipeID and recipeID then
+				byItem[itemID].recipeID = recipeID
+			end
+		end
+	end
+
+	-- 1. Избранные рецепты текущего персонажа
+	if self.charDB and self.charDB.favorites then
+		for recipeID, isFav in pairs(self.charDB.favorites) do
+			if isFav == true and type(recipeID) == "number" then
+				local rec = self.GetRecipeRecord and self:GetRecipeRecord(recipeID)
+				if rec and rec.outputItemID and rec.outputItemID > 0 then
+					AddItem(rec.outputItemID, recipeID, true)
+				end
+			end
+		end
+	end
+
+	-- 2. Явно добавленные в список анализатора спроса
+	for itemID, meta in pairs(watch) do
+		if type(itemID) == "number" and itemID > 0 then
+			local rID = (type(meta) == "table" and meta.recipeID) or nil
+			AddItem(itemID, rID, false)
+		end
+	end
+
+	return list, byItem
+end
+
+function ns:AddDemandWatchItem(itemID, recipeID)
+	if not (itemID and itemID > 0) then
+		return false
+	end
+	local _, watch = EnsureDemandDB()
+	if not watch[itemID] then
+		watch[itemID] = {
+			recipeID = recipeID,
+			addedAt = time and time() or 0,
+		}
+		return true
+	end
+	return false
+end
+
+function ns:RemoveDemandWatchItem(itemID)
+	if not (itemID and itemID > 0) then
+		return false
+	end
+	local stats, watch = EnsureDemandDB()
+	local removed = false
+	if watch[itemID] then
+		watch[itemID] = nil
+		removed = true
+	end
+	if stats[itemID] then
+		stats[itemID] = nil
+		removed = true
+	end
+	return removed
+end
+
+function ns:ImportTopProfitToDemand(limit)
+	limit = limit or 20
+	local pMod = self.modules and self.modules.byId and self.modules.byId["profit"]
+	local filters = (pMod and pMod.GetFilters and pMod:GetFilters()) or { channel = "ah", sortBy = "profit", freshOnly = true }
+	local list = self.BuildProfitList and self:BuildProfitList(filters) or {}
+	local added = 0
+	for _, e in ipairs(list) do
+		if e.outItemID and e.outItemID > 0 and (e.profit or 0) > 0 then
+			if self:AddDemandWatchItem(e.outItemID, e.recipeID) then
+				added = added + 1
+				if added >= limit then
+					break
+				end
+			end
+		end
+	end
+	if pMod and pMod.view and pMod.view:IsVisible() and pMod.OnRefresh then
+		pMod:OnRefresh()
+	end
+	return added
+end
+
+function ns:ClearDemandStats()
+	if self.realmDB then
+		self.realmDB.demandStats = {}
+		self.realmDB.demandWatch = {}
+	end
+	local pMod = self.modules and self.modules.byId and self.modules.byId["profit"]
+	if pMod and pMod.view and pMod.view:IsVisible() and pMod.OnRefresh then
+		pMod:OnRefresh()
+	end
+end
+
+-- Запись подтверждённой собственной продажи из ProfitLog (100% достоверный сигнал спроса)
+function ns:RecordDemandOwnSale(itemID, qty)
+	if not IsDemandEnabled() or not (itemID and itemID > 0 and qty and qty > 0) then
+		return
+	end
+	local stats = EnsureDemandDB()
+	local now = time and time() or 0
+	local st = stats[itemID]
+	if type(st) ~= "table" then
+		st = { scans = 0, elapsedSec = 0, unitsOut = 0, stagnantSec = 0, undercuts = 0, ownSoldUnits = 0 }
+		stats[itemID] = st
+	end
+	st.ownSoldUnits = (st.ownSoldUnits or 0) + qty
+	st.lastUpdated = now
+	PruneDemandStats(stats)
+end
+
+local function RecordBrowseObservation(itemID, curQty, curPrice, now)
+	local stats = EnsureDemandDB()
+	local st = stats[itemID]
+	if type(st) ~= "table" then
+		st = { scans = 0, elapsedSec = 0, unitsOut = 0, stagnantSec = 0, undercuts = 0, ownSoldUnits = 0 }
+		stats[itemID] = st
+	end
+
+	curQty = math.max(0, tonumber(curQty) or 0)
+	curPrice = (tonumber(curPrice) and curPrice > 0) and curPrice or nil
+
+	if st.lastTs and st.lastTs > 0 and st.lastQty ~= nil then
+		local dt = now - st.lastTs
+		if dt >= MIN_WINDOW_SEC and dt <= MAX_WINDOW_SEC then
+			local delta = curQty - st.lastQty
+			st.scans = (st.scans or 0) + 1
+			st.elapsedSec = (st.elapsedSec or 0) + dt
+			if delta < 0 then
+				local rawDrop = -delta
+				local counted = rawDrop
+				-- Защита от ложного всплеска при отмене огромного стека одним продавцом
+				if st.lastQty >= 20 and rawDrop > math.max(15, st.lastQty * 0.65)
+					and (not curPrice or not st.lastPrice or curPrice <= st.lastPrice)
+				then
+					counted = math.min(rawDrop, math.max(10, math.floor(st.lastQty * 0.25)))
+				end
+				st.unitsOut = (st.unitsOut or 0) + counted
+			elseif curQty > 0 then
+				st.stagnantSec = (st.stagnantSec or 0) + dt
+				if curPrice and st.lastPrice and curPrice < st.lastPrice then
+					st.undercuts = (st.undercuts or 0) + 1
+				end
+			end
+		end
+	end
+
+	st.lastQty = curQty
+	if curPrice then
+		st.lastPrice = curPrice
+	end
+	st.lastTs = now
+	st.lastUpdated = now
+	PruneDemandStats(stats)
+end
+
+-- Оценка ликвидности предмета для бейджей и вкладки «Спрос»
+function ns:GetDemandInfo(itemID)
+	if not IsDemandEnabled() or not (itemID and itemID > 0) then
+		return nil
+	end
+	local stats = EnsureDemandDB()
+	local st = stats[itemID]
+	if type(st) ~= "table" then
+		return {
+			tier = "none",
+			rank = 0,
+			label = L["DEMAND_TIER_NONE"],
+			shortTag = "",
+			colorHex = "|cff888888",
+			ratePerHour = 0,
+			scans = 0,
+			elapsedSec = 0,
+			unitsOut = 0,
+			ownSoldUnits = 0,
+			undercuts = 0,
+			lastQty = nil,
+			lastPrice = nil,
+			lastTs = nil,
+		}
+	end
+
+	local scans = st.scans or 0
+	local elapsedSec = st.elapsedSec or 0
+	local unitsOut = st.unitsOut or 0
+	local ownSold = st.ownSoldUnits or 0
+	local undercuts = st.undercuts or 0
+	local hours = math.max(0.25, elapsedSec / 3600)
+	local rate = (unitsOut + ownSold * 1.5) / hours
+
+	local tier, rank, label, shortTag, hex
+	if scans < 2 and ownSold == 0 then
+		tier, rank = "none", 0
+		label = L["DEMAND_TIER_NONE"]
+		shortTag = ""
+		hex = "|cff888888"
+	elseif rate >= 4 or ownSold >= 5 then
+		tier, rank = "hot", 4
+		label = L["DEMAND_TIER_HOT"]
+		shortTag = L["DEMAND_TAG_HOT"]
+		hex = "|cff40ff40"
+	elseif rate >= 1 then
+		tier, rank = "warm", 3
+		label = L["DEMAND_TIER_WARM"]
+		shortTag = L["DEMAND_TAG_WARM"]
+		hex = "|cffffd100"
+	elseif rate >= 0.2 then
+		tier, rank = "slow", 2
+		label = L["DEMAND_TIER_SLOW"]
+		shortTag = L["DEMAND_TAG_SLOW"]
+		hex = "|cffff9944"
+	else
+		tier, rank = "cold", 1
+		label = L["DEMAND_TIER_COLD"]
+		shortTag = L["DEMAND_TAG_COLD"]
+		hex = "|cffff6666"
+	end
+
+	return {
+		tier = tier,
+		rank = rank,
+		label = label,
+		shortTag = shortTag,
+		colorHex = hex,
+		ratePerHour = rate,
+		scans = scans,
+		elapsedSec = elapsedSec,
+		unitsOut = unitsOut,
+		ownSoldUnits = ownSold,
+		undercuts = undercuts,
+		lastQty = st.lastQty,
+		lastPrice = st.lastPrice,
+		lastTs = st.lastTs,
+	}
+end
+
+local function FinishDemandBatch(aborted)
+	local b = activeDemandBatch
+	activeDemandBatch = nil
+	if b and b.timeoutTimer and b.timeoutTimer.Cancel then
+		b.timeoutTimer:Cancel()
+	end
+	if b and not aborted then
+		local now = time and time() or 0
+		for itemID in pairs(b.expected) do
+			local res = b.results[itemID]
+			if res then
+				RecordBrowseObservation(itemID, res.qty, res.price, now)
+			else
+				RecordBrowseObservation(itemID, 0, nil, now)
+			end
+		end
+	end
+	local pMod = ns.modules and ns.modules.byId and ns.modules.byId["profit"]
+	if pMod and pMod.view and pMod.view:IsVisible() and pMod.OnRefresh then
+		pMod:OnRefresh()
+	end
+	if ns:IsDemandAutoScanEnabled() then
+		ScheduleNextDemandAutoScan()
+	end
+end
+
+local function SendNextDemandChunk()
+	local b = activeDemandBatch
+	if not b then
+		return
+	end
+	if not (ns.IsAuctionHouseOpen and ns.IsAuctionHouseOpen()) or not (C_AuctionHouse and C_AuctionHouse.SearchForItemKeys) then
+		FinishDemandBatch(true)
+		return
+	end
+	b.chunkIdx = b.chunkIdx + 1
+	local chunk = b.chunks[b.chunkIdx]
+	if not chunk then
+		FinishDemandBatch(false)
+		return
+	end
+	local keys = {}
+	for _, id in ipairs(chunk) do
+		keys[#keys + 1] = { itemID = id, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 }
+	end
+	local ok = pcall(C_AuctionHouse.SearchForItemKeys, keys, {})
+	if not ok then
+		FinishDemandBatch(true)
+	end
+end
+
+local function AbsorbBrowseResults(results)
+	local b = activeDemandBatch
+	if not b or type(results) ~= "table" then
+		return
+	end
+	for _, r in ipairs(results) do
+		local id = r and r.itemKey and r.itemKey.itemID
+		if id and b.expected[id] then
+			local prev = b.results[id]
+			local qty = tonumber(r.totalQuantity) or 0
+			local price = (tonumber(r.minPrice) and r.minPrice > 0) and r.minPrice or nil
+			if not prev then
+				b.results[id] = { qty = qty, price = price }
+			else
+				prev.qty = prev.qty + qty
+				if price and (not prev.price or price < prev.price) then
+					prev.price = price
+				end
+			end
+		end
+	end
+end
+
+function ns:RunDemandScan(silent)
+	if not IsDemandEnabled() then
+		return false
+	end
+	if activeDemandBatch then
+		return false
+	end
+	if not (self.IsAuctionHouseOpen and self.IsAuctionHouseOpen()) then
+		if not silent and self.Print then
+			self:Print(L["DEMAND_NEED_AH"])
+		end
+		return false
+	end
+	if self.IsSnipeBatchActive and self:IsSnipeBatchActive() then
+		if not silent and self.Print then
+			self:Print(L["DEMAND_BUSY_SNIPER"])
+		end
+		return false
+	end
+	if not (C_AuctionHouse and C_AuctionHouse.SearchForItemKeys) then
+		return false
+	end
+
+	local tracked = self:GetDemandTrackedItems()
+	if #tracked == 0 then
+		if not silent and self.Print then
+			self:Print(L["DEMAND_NO_ITEMS"])
+		end
+		return false
+	end
+
+	local expected = {}
+	local chunks = {}
+	local cur = {}
+	for _, entry in ipairs(tracked) do
+		expected[entry.itemID] = true
+		cur[#cur + 1] = entry.itemID
+		if #cur >= BATCH_CHUNK_SIZE then
+			chunks[#chunks + 1] = cur
+			cur = {}
+		end
+	end
+	if #cur > 0 then
+		chunks[#chunks + 1] = cur
+	end
+
+	demandBatchToken = demandBatchToken + 1
+	local tok = demandBatchToken
+	activeDemandBatch = {
+		token = tok,
+		expected = expected,
+		chunks = chunks,
+		chunkIdx = 0,
+		results = {},
+	}
+	if C_Timer and C_Timer.NewTimer then
+		activeDemandBatch.timeoutTimer = C_Timer.NewTimer(12, function()
+			if activeDemandBatch and activeDemandBatch.token == tok then
+				FinishDemandBatch(false)
+			end
+		end)
+	end
+	SendNextDemandChunk()
+	return true
+end
+
+local evFrame = CreateFrame("Frame")
+for _, ev in ipairs({
+	"AUCTION_HOUSE_SHOW",
+	"AUCTION_HOUSE_CLOSED",
+	"AUCTION_HOUSE_BROWSE_RESULTS_UPDATED",
+	"AUCTION_HOUSE_BROWSE_RESULTS_ADDED",
+}) do
+	pcall(evFrame.RegisterEvent, evFrame, ev)
+end
+
+evFrame:SetScript("OnEvent", function(_, event, arg1)
+	if event == "AUCTION_HOUSE_SHOW" then
+		if ns:IsDemandAutoScanEnabled() then
+			ScheduleNextDemandAutoScan()
+		end
+	elseif event == "AUCTION_HOUSE_CLOSED" then
+		CancelAutoScanTimer()
+		if activeDemandBatch then
+			FinishDemandBatch(true)
+		end
+	elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" and activeDemandBatch then
+		if C_AuctionHouse and C_AuctionHouse.GetBrowseResults then
+			AbsorbBrowseResults(C_AuctionHouse.GetBrowseResults())
+		end
+		if C_AuctionHouse and C_AuctionHouse.HasFullBrowseResults and not C_AuctionHouse.HasFullBrowseResults() and C_AuctionHouse.RequestMoreBrowseResults then
+			pcall(C_AuctionHouse.RequestMoreBrowseResults)
+		else
+			SendNextDemandChunk()
+		end
+	elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and activeDemandBatch and type(arg1) == "table" then
+		AbsorbBrowseResults(arg1)
+		if C_AuctionHouse and C_AuctionHouse.HasFullBrowseResults and not C_AuctionHouse.HasFullBrowseResults() and C_AuctionHouse.RequestMoreBrowseResults then
+			pcall(C_AuctionHouse.RequestMoreBrowseResults)
+		else
+			SendNextDemandChunk()
+		end
+	end
+end)
+
+function DemandMod:OnEnable()
+	if ns:IsDemandAutoScanEnabled() and ns.IsAuctionHouseOpen and ns.IsAuctionHouseOpen() then
+		ScheduleNextDemandAutoScan()
+	end
+	local pMod = ns.modules and ns.modules.byId and ns.modules.byId["profit"]
+	if pMod and pMod.view and pMod.view:IsVisible() and pMod.OnRefresh then
+		pMod:OnRefresh()
+	end
+end
+
+function DemandMod:OnDisable()
+	CancelAutoScanTimer()
+	if activeDemandBatch then
+		FinishDemandBatch(true)
+	end
+	local pMod = ns.modules and ns.modules.byId and ns.modules.byId["profit"]
+	if pMod and pMod.view and pMod.view:IsVisible() and pMod.OnRefresh then
+		pMod:OnRefresh()
+	end
+end
+
+ns:RegisterModule(DemandMod)

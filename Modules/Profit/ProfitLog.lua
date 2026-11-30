@@ -1619,6 +1619,9 @@ local function FlushPendingMailSales(now)
 		local earned = math.min(entry.money, pendingMailMoney.amount)
 		if earned > 0 then
 			ns:RecordCashflowIncome("ah_sell", entry.itemID, entry.count, earned)
+			if ns.RecordDemandOwnSale and entry.itemID and entry.count then
+				ns:RecordDemandOwnSale(entry.itemID, entry.count)
+			end
 			DecrementCraftedItem(entry.itemID, entry.count)
 			pendingMailMoney.amount = math.max(0, pendingMailMoney.amount - earned)
 			local craftedItems = EnsureCraftedItemsDB()

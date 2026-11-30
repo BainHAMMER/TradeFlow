@@ -37,6 +37,10 @@ local buyTokenCounter = 0
 local SNIPE_BATCH_CHUNK_SIZE = 100
 local SNIPE_BATCH_TIMEOUT = 6.0
 local activeSnipeBatch = nil
+
+function ns:IsSnipeBatchActive()
+	return activeSnipeBatch ~= nil
+end
 local snipeBatchToken = 0
 local pendingSnipeDetailItemID = nil
 local pendingSnipeDetailQueued = nil
