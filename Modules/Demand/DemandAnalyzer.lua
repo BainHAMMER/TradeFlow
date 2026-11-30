@@ -6,10 +6,10 @@ local L = ns.L
 -- для избранных и отслеживаемых рецептов (горячие позиции vs висящие лоты)
 -------------------------------------------------------------------------------
 local MAX_DEMAND_ITEMS = 200
-local MAX_HISTORY_ENTRIES = 30
+local MAX_HISTORY_ENTRIES = 45
 local MIN_WINDOW_SEC = 30
 local MAX_WINDOW_SEC = 2400
-local AUTO_SCAN_INTERVAL = 180
+local AUTO_SCAN_INTERVAL = 60
 local BATCH_CHUNK_SIZE = 100
 
 local DemandMod = {
@@ -39,6 +39,23 @@ local function EnsureDemandDB()
 	return ns.realmDB.demandStats, ns.realmDB.demandWatch
 end
 
+local function IsItemPinned(itemID, watch)
+	if watch and type(watch[itemID]) == "table" then
+		return true
+	end
+	if ns.charDB and ns.charDB.favorites then
+		for recipeID, isFav in pairs(ns.charDB.favorites) do
+			if isFav == true and type(recipeID) == "number" then
+				local rec = ns.GetRecipeRecord and ns:GetRecipeRecord(recipeID)
+				if rec and rec.outputItemID == itemID then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
 local function PruneDemandStats(stats)
 	local count = 0
 	for _ in pairs(stats) do
@@ -47,12 +64,15 @@ local function PruneDemandStats(stats)
 	if count <= MAX_DEMAND_ITEMS then
 		return
 	end
+	local _, watch = EnsureDemandDB()
 	local arr = {}
 	for id, st in pairs(stats) do
-		arr[#arr + 1] = { id = id, ts = (type(st) == "table" and tonumber(st.lastUpdated)) or 0 }
+		if not IsItemPinned(id, watch) then
+			arr[#arr + 1] = { id = id, ts = (type(st) == "table" and tonumber(st.lastUpdated)) or 0 }
+		end
 	end
 	table.sort(arr, function(a, b) return a.ts < b.ts end)
-	local toDrop = count - MAX_DEMAND_ITEMS
+	local toDrop = math.min(#arr, count - MAX_DEMAND_ITEMS)
 	for i = 1, toDrop do
 		stats[arr[i].id] = nil
 	end
@@ -144,46 +164,57 @@ function ns:GetDemandTrackedItems()
 	local _, watch = EnsureDemandDB()
 	local byItem = {}
 	local list = {}
+	local counts = { fav = 0, manual = 0, auto = 0 }
 
-	local function AddItem(itemID, recipeID, isFavorite)
+	local function AddItem(itemID, recipeID, sourceKind)
 		if not (itemID and itemID > 0) then
 			return
 		end
-		if not byItem[itemID] then
+		local existing = byItem[itemID]
+		if not existing then
 			local entry = {
 				itemID = itemID,
 				recipeID = recipeID,
-				isFavorite = isFavorite and true or false,
+				isFavorite = (sourceKind == "fav"),
+				isManual = (sourceKind == "manual"),
+				isAuto = (sourceKind == "auto"),
 			}
 			byItem[itemID] = entry
 			list[#list + 1] = entry
+			counts[sourceKind] = (counts[sourceKind] or 0) + 1
 		else
-			if isFavorite then
-				byItem[itemID].isFavorite = true
+			if sourceKind == "fav" then
+				existing.isFavorite = true
+			elseif sourceKind == "manual" and not existing.isManual then
+				existing.isManual = true
+				if existing.isAuto then
+					existing.isAuto = false
+					counts.auto = math.max(0, counts.auto - 1)
+					counts.manual = counts.manual + 1
+				end
 			end
-			if not byItem[itemID].recipeID and recipeID then
-				byItem[itemID].recipeID = recipeID
+			if not existing.recipeID and recipeID then
+				existing.recipeID = recipeID
 			end
 		end
 	end
 
-	-- 1. Избранные рецепты текущего персонажа
+	-- 1. Явно добавленные вручную (наивысший приоритет, никогда не вытесняются и не затираются)
+	for itemID, meta in pairs(watch) do
+		if type(itemID) == "number" and itemID > 0 and type(meta) == "table" then
+			AddItem(itemID, meta.recipeID, "manual")
+		end
+	end
+
+	-- 2. Избранные рецепты текущего персонажа
 	if self.charDB and self.charDB.favorites then
 		for recipeID, isFav in pairs(self.charDB.favorites) do
 			if isFav == true and type(recipeID) == "number" then
 				local rec = self.GetRecipeRecord and self:GetRecipeRecord(recipeID)
 				if rec and rec.outputItemID and rec.outputItemID > 0 then
-					AddItem(rec.outputItemID, recipeID, true)
+					AddItem(rec.outputItemID, recipeID, "fav")
 				end
 			end
-		end
-	end
-
-	-- 2. Явно добавленные в список анализатора спроса (watch[itemID] == false означает скрытый кнопкой X авто-предмет)
-	for itemID, meta in pairs(watch) do
-		if type(itemID) == "number" and itemID > 0 and meta ~= false then
-			local rID = (type(meta) == "table" and meta.recipeID) or nil
-			AddItem(itemID, rID, false)
 		end
 	end
 
@@ -209,12 +240,12 @@ function ns:GetDemandTrackedItems()
 			end
 			local iid = e.outItemID
 			if iid and iid > 0 and (e.profit or 0) > 0 and watch[iid] ~= false and not byItem[iid] then
-				AddItem(iid, e.recipeID, false)
+				AddItem(iid, e.recipeID, "auto")
 			end
 		end
 	end
 
-	return list, byItem
+	return list, byItem, counts
 end
 
 function ns:AddDemandWatchItem(itemID, recipeID)
@@ -244,7 +275,7 @@ function ns:AddManualDemandWatchItem(itemInput, explicitItemID)
 	local _, byItem = self:GetDemandTrackedItems()
 	local name, _, _, link, _, hex = self:GetItemDisplay(itemID)
 	local label = link or ((hex or "|cffffffff") .. (name or ("#" .. itemID)) .. "|r")
-	if byItem[itemID] then
+	if byItem[itemID] and byItem[itemID].isManual then
 		if self.Print then
 			self:Print(string.format(L["DEMAND_ADD_ALREADY"], label))
 		end
@@ -311,10 +342,19 @@ function ns:ImportTopProfitToDemand(limit)
 	return added
 end
 
-function ns:ClearDemandStats()
+function ns:ClearDemandStats(clearManual)
 	if self.realmDB then
 		self.realmDB.demandStats = {}
-		self.realmDB.demandWatch = {}
+		if clearManual then
+			self.realmDB.demandWatch = {}
+		elseif type(self.realmDB.demandWatch) == "table" then
+			-- Удаляем только флаги скрытия авто-предметов (false), сохраняя все ручные позиции (table)
+			for k, v in pairs(self.realmDB.demandWatch) do
+				if v == false then
+					self.realmDB.demandWatch[k] = nil
+				end
+			end
+		end
 	end
 	if self.InvalidateProfitCache then
 		self.InvalidateProfitCache()

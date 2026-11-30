@@ -684,7 +684,7 @@ function ProfitMod:CreateView(parent)
 	ns.AttachTooltip(demandClearBtn, L["QUEUE_CLEAR"], L["DEMAND_CLEAR_TIP"])
 	demandClearBtn:SetScript("OnClick", function()
 		if ns.ClearDemandStats then
-			ns:ClearDemandStats()
+			ns:ClearDemandStats(IsShiftKeyDown and IsShiftKeyDown() or false)
 		end
 	end)
 
@@ -1239,7 +1239,13 @@ function ProfitMod:RenderRows()
 				row.icon:ClearAllPoints()
 				row.icon:SetPoint("LEFT", 4, 0)
 				local favPrefix = (e.isFavorite and ns.GetFavoriteIconMarkup) and ns:GetFavoriteIconMarkup() or ""
-				row.title:SetText(string.format("%s%s%s|r", favPrefix, hex or "|cffffffff", name))
+				local srcBadge = ""
+				if e.isManual then
+					srcBadge = " |cff66ccff" .. L["DEMAND_SRC_MANUAL"] .. "|r"
+				elseif e.isAuto then
+					srcBadge = " |cff888888" .. L["DEMAND_SRC_AUTO"] .. "|r"
+				end
+				row.title:SetText(string.format("%s%s%s|r%s", favPrefix, hex or "|cffffffff", name, srcBadge))
 				local d = e.demand or {}
 				local qtyStr = (d.lastQty ~= nil) and tostring(d.lastQty) or "-"
 				local subStr = string.format(L["DEMAND_ROW_SUB"], qtyStr, d.samples or d.scans or 0, d.undercuts or 0)
@@ -1556,7 +1562,11 @@ function ProfitMod:OnRefresh()
 		if f.cbDemandAuto then
 			f.cbDemandAuto:SetChecked(ns.IsDemandAutoScanEnabled and ns:IsDemandAutoScanEnabled() or false)
 		end
-		local tracked = ns.GetDemandTrackedItems and ns:GetDemandTrackedItems() or {}
+		local tracked, _, counts
+		if ns.GetDemandTrackedItems then
+			tracked, _, counts = ns:GetDemandTrackedItems()
+		end
+		tracked = tracked or {}
 		local rows = {}
 		for _, t in ipairs(tracked) do
 			local d = ns.GetDemandInfo and ns:GetDemandInfo(t.itemID) or {}
@@ -1564,6 +1574,8 @@ function ProfitMod:OnRefresh()
 				itemID = t.itemID,
 				recipeID = t.recipeID,
 				isFavorite = t.isFavorite,
+				isManual = t.isManual,
+				isAuto = t.isAuto,
 				demand = d,
 			}
 		end
@@ -1584,7 +1596,13 @@ function ProfitMod:OnRefresh()
 			if ns.IsDemandScanActive and ns:IsDemandScanActive() then
 				f.demandStatusText:SetText("|cffffd100" .. L["DEMAND_STATUS_SCANNING"] .. "|r")
 			else
-				f.demandStatusText:SetText(string.format(L["DEMAND_STATUS_IDLE"], #rows))
+				f.demandStatusText:SetText(string.format(
+					L["DEMAND_STATUS_IDLE"],
+					#rows,
+					counts and counts.manual or 0,
+					counts and counts.fav or 0,
+					counts and counts.auto or 0
+				))
 			end
 		end
 		f.entries = rows
