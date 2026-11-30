@@ -481,7 +481,11 @@ local function SendNextDemandChunk()
 	end
 	local keys = {}
 	for _, id in ipairs(chunk) do
-		keys[#keys + 1] = { itemID = id, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 }
+		if C_AuctionHouse.MakeItemKey then
+			keys[#keys + 1] = C_AuctionHouse.MakeItemKey(id)
+		else
+			keys[#keys + 1] = { itemID = id }
+		end
 	end
 	local ok = pcall(C_AuctionHouse.SearchForItemKeys, keys, {})
 	if not ok then
