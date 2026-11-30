@@ -192,6 +192,42 @@ function ns:AddDemandWatchItem(itemID, recipeID)
 	return false
 end
 
+function ns:AddManualDemandWatchItem(itemInput, explicitItemID)
+	local itemID = (type(explicitItemID) == "number" and explicitItemID > 0) and explicitItemID
+		or (self.ResolveItemIDFromInput and self:ResolveItemIDFromInput(itemInput))
+	if not itemID or itemID <= 0 or (C_Item and C_Item.DoesItemExistByID and not C_Item.DoesItemExistByID(itemID)) then
+		if self.Print then
+			self:Print(L["DEMAND_ADD_NOT_FOUND"])
+		end
+		return false
+	end
+	local _, byItem = self:GetDemandTrackedItems()
+	local name, _, _, link, _, hex = self:GetItemDisplay(itemID)
+	local label = link or ((hex or "|cffffffff") .. (name or ("#" .. itemID)) .. "|r")
+	if byItem[itemID] then
+		if self.Print then
+			self:Print(string.format(L["DEMAND_ADD_ALREADY"], label))
+		end
+		return true
+	end
+	local recipeID
+	for rID, rec in pairs(self.RecipeData or {}) do
+		if rec and rec.output and rec.output.itemID == itemID then
+			recipeID = rID
+			break
+		end
+	end
+	self:AddDemandWatchItem(itemID, recipeID)
+	if self.Print then
+		self:Print(string.format(L["DEMAND_ADD_DONE"], label))
+	end
+	local pMod = self.modules and self.modules.byId and self.modules.byId["profit"]
+	if pMod and pMod.view and pMod.view:IsVisible() and pMod.OnRefresh then
+		pMod:OnRefresh()
+	end
+	return true
+end
+
 function ns:RemoveDemandWatchItem(itemID)
 	if not (itemID and itemID > 0) then
 		return false

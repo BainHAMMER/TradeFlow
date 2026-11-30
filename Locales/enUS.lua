@@ -460,5 +460,8 @@ ns.Locales.en = {
 	["DEMAND_ROW_SUB"] = "On AH: %s | Samples: %d | Undercuts: %d",
 	["DEMAND_OWN_SOLD"] = "Sold by you: %d",
 	["DEMAND_TOOLTIP_FMT"] = "AH Demand: %s%s|r (~%.1f/hr, %d samples)",
+	["DEMAND_ADD_NOT_FOUND"] = "Demand: item not found. Use an item ID, drag-and-drop, or Shift-click an item link.",
+	["DEMAND_ADD_DONE"] = "Demand: added %s to monitoring.",
+	["DEMAND_ADD_ALREADY"] = "Demand: %s is already being monitored.",
 }
 

@@ -11,7 +11,7 @@ local CHANNELS = { "all", "safe", "ah" }
 local SORTS = { "profit", "gph", "margin", "craftable" }
 
 local function GetVisibleRows(f)
-	return (f and f.subMode == "profit") and PROFIT_VISIBLE_ROWS or VISIBLE_ROWS
+	return (f and (f.subMode == "profit" or f.subMode == "demand")) and PROFIT_VISIBLE_ROWS or VISIBLE_ROWS
 end
 
 local ProfitMod = {
@@ -495,8 +495,9 @@ function ProfitMod:CreateView(parent)
 	if not ns.snipeInsertLinkHooked and hooksecurefunc and ChatEdit_InsertLink then
 		ns.snipeInsertLinkHooked = true
 		hooksecurefunc("ChatEdit_InsertLink", function(link)
-			local box = ns.snipeAddBox
-			if type(link) == "string" and box and box:IsVisible() and box:HasFocus() then
+			local box = (ns.snipeAddBox and ns.snipeAddBox:IsVisible() and ns.snipeAddBox:HasFocus() and ns.snipeAddBox)
+				or (ns.demandAddBox and ns.demandAddBox:IsVisible() and ns.demandAddBox:HasFocus() and ns.demandAddBox)
+			if type(link) == "string" and box then
 				local itemID = tonumber(link:match("item:(%d+)"))
 				if itemID and itemID > 0 then
 					box.pickedItemID = itemID
@@ -646,7 +647,7 @@ function ProfitMod:CreateView(parent)
 	local demandTop = CreateFrame("Frame", nil, f)
 	demandTop:SetPoint("TOPLEFT", 8, -28)
 	demandTop:SetPoint("TOPRIGHT", -8, -28)
-	demandTop:SetHeight(44)
+	demandTop:SetHeight(66)
 	demandTop:Hide()
 	f.demandTop = demandTop
 
@@ -699,8 +700,79 @@ function ProfitMod:CreateView(parent)
 	cbDemandAuto:SetPoint("LEFT", demandClearBtn, "RIGHT", 8, 0)
 	f.cbDemandAuto = cbDemandAuto
 
+	local demandAddBtn = CreateFrame("Button", nil, demandTop, "UIPanelButtonTemplate")
+	demandAddBtn:SetSize(76, 20)
+	demandAddBtn:SetPoint("TOPRIGHT", -2, -24)
+	demandAddBtn:SetText(L["SNIPE_ADD_BTN"])
+
+	local demandAddBox = CreateFrame("EditBox", nil, demandTop, "InputBoxTemplate")
+	demandAddBox:SetHeight(20)
+	demandAddBox:SetPoint("TOPLEFT", 6, -24)
+	demandAddBox:SetPoint("RIGHT", demandAddBtn, "LEFT", -6, 0)
+	demandAddBox:SetAutoFocus(false)
+	demandAddBox.placeholder = demandAddBox:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	demandAddBox.placeholder:SetPoint("LEFT", 4, 0)
+	demandAddBox.placeholder:SetText(L["SNIPE_ADD_PLACEHOLDER"])
+
+	local function SubmitManualDemand()
+		if ns.AddManualDemandWatchItem and ns:AddManualDemandWatchItem(demandAddBox:GetText(), demandAddBox.pickedItemID) then
+			demandAddBox.pickedItemID = nil
+			demandAddBox:SetText("")
+			demandAddBox:ClearFocus()
+		end
+	end
+
+	local function FillDemandAddBox(itemID, displayName)
+		demandAddBox.pickedItemID = itemID
+		local txt = (displayName and displayName ~= "") and displayName or tostring(itemID)
+		demandAddBox:SetText(txt)
+		demandAddBox.placeholder:SetShown(false)
+	end
+
+	demandAddBox:SetScript("OnTextChanged", function(self, userInput)
+		self.placeholder:SetShown((self:GetText() or "") == "")
+		if userInput then
+			self.pickedItemID = nil
+		end
+	end)
+	if demandAddBox.HasScript and demandAddBox:HasScript("OnReceiveDrag") then
+		demandAddBox:SetScript("OnReceiveDrag", function()
+			local id, itemName = PickCursorItemID()
+			if id then
+				FillDemandAddBox(id, itemName)
+			end
+		end)
+	end
+	demandAddBox:SetScript("OnMouseDown", function()
+		if CursorHasItem and CursorHasItem() then
+			local id, itemName = PickCursorItemID()
+			if id then
+				FillDemandAddBox(id, itemName)
+			end
+		end
+	end)
+	demandAddBox:SetScript("OnEnterPressed", SubmitManualDemand)
+	demandAddBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+	ns.AttachTooltip(demandAddBox, L["SNIPE_ADD_BTN"], L["SNIPE_ADD_TIP"])
+
+	local function TryAddDemandCursorOrBox()
+		local id = PickCursorItemID()
+		if id and ns.AddManualDemandWatchItem then
+			if ns:AddManualDemandWatchItem(nil, id) then
+				demandAddBox.pickedItemID = nil
+				demandAddBox:SetText("")
+			end
+			return
+		end
+		SubmitManualDemand()
+	end
+	demandAddBtn:SetScript("OnClick", TryAddDemandCursorOrBox)
+	demandAddBtn:SetScript("OnReceiveDrag", TryAddDemandCursorOrBox)
+	f.demandAddBox = demandAddBox
+	ns.demandAddBox = demandAddBox
+
 	local demandStatusText = demandTop:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-	demandStatusText:SetPoint("TOPLEFT", 2, -26)
+	demandStatusText:SetPoint("TOPLEFT", 2, -49)
 	demandStatusText:SetPoint("RIGHT", -2, 0)
 	demandStatusText:SetJustifyH("LEFT")
 	demandStatusText:SetWordWrap(false)
@@ -1475,7 +1547,7 @@ function ProfitMod:OnRefresh()
 		f.demandTop:SetShown(isDemand)
 	end
 	f.listBox:ClearAllPoints()
-	f.listBox:SetPoint("TOPLEFT", 8, (isLog or isDemand) and -76 or (isSniper and -78 or -98))
+	f.listBox:SetPoint("TOPLEFT", 8, isLog and -76 or (isSniper and -78 or -98))
 	f.listBox:SetPoint("BOTTOMRIGHT", -8, 6)
 
 	if isDemand then
@@ -1514,7 +1586,7 @@ function ProfitMod:OnRefresh()
 			end
 		end
 		f.entries = rows
-		local maxOff = math.max(0, #f.entries - VISIBLE_ROWS)
+		local maxOff = math.max(0, #f.entries - GetVisibleRows(f))
 		if f.offset > maxOff then
 			f.offset = maxOff
 		end
@@ -1698,6 +1770,7 @@ end
 function ProfitMod:OnFrameDestroyed()
 	self.view = nil
 	ns.snipeAddBox = nil
+	ns.demandAddBox = nil
 end
 
 function ProfitMod:OnLanguageChanged()
