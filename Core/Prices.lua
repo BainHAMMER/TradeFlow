@@ -873,11 +873,52 @@ function ns:GetItemPriceAnalysis(itemID, craftCost)
 	end
 	local sumP, minP, maxP = 0, nil, nil
 	local wdaySum, wdayCnt = {}, {}
+	local sortedP = {}
 	for _, pt in ipairs(points) do
 		local p = pt.minPrice or 0
-		sumP = sumP + p
+		sortedP[#sortedP + 1] = p
 		if not minP or p < minP then minP = p end
 		if not maxP or p > maxP then maxP = p end
+	end
+
+	local lowCap, highCap = nil, nil
+	local nPts = #sortedP
+	if nPts >= 4 then
+		table.sort(sortedP)
+		local med
+		if nPts % 2 == 1 then
+			med = sortedP[(nPts + 1) / 2]
+		else
+			med = (sortedP[nPts / 2] + sortedP[nPts / 2 + 1]) / 2
+		end
+		local q1 = sortedP[math.max(1, math.floor((nPts + 1) * 0.25))]
+		local q3 = sortedP[math.min(nPts, math.ceil((nPts + 1) * 0.75))]
+		local iqr = math.max(q3 - q1, med * 0.08)
+		lowCap = math.max(1, math.max(q1 - 1.5 * iqr, med * 0.65))
+		highCap = math.min(q3 + 1.5 * iqr, med * 1.35)
+		if highCap < lowCap then
+			lowCap, highCap = med * 0.75, med * 1.25
+		end
+	end
+
+	for i, pt in ipairs(points) do
+		local p = pt.minPrice or 0
+		if lowCap and highCap then
+			local prevP = points[i - 1] and points[i - 1].minPrice
+			local nextP = points[i + 1] and points[i + 1].minPrice
+			if prevP and nextP and prevP > 0 and nextP > 0 then
+				local neighborAvg = (prevP + nextP) / 2
+				local neighborMax = math.max(prevP, nextP)
+				local neighborMin = math.min(prevP, nextP)
+				if p > neighborMax * 1.25 and p > highCap then
+					p = math.min(highCap, neighborAvg * 1.10)
+				elseif p < neighborMin * 0.75 and p < lowCap then
+					p = math.max(lowCap, neighborAvg * 0.90)
+				end
+			end
+			p = math.max(lowCap, math.min(highCap, p))
+		end
+		sumP = sumP + p
 		local wd = pt.wday
 		if wd ~= nil then
 			wdaySum[wd] = (wdaySum[wd] or 0) + p
