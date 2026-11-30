@@ -249,7 +249,12 @@ end
 function ns:ImportTopProfitToDemand(limit)
 	limit = limit or 20
 	local pMod = self.modules and self.modules.byId and self.modules.byId["profit"]
-	local filters = (pMod and pMod.GetFilters and pMod:GetFilters()) or { channel = "ah", sortBy = "profit", freshOnly = true }
+	local base = (pMod and pMod.GetFilters and pMod:GetFilters()) or { sortBy = "profit", freshOnly = true }
+	local filters = {}
+	for k, v in pairs(base) do
+		filters[k] = v
+	end
+	filters.channel = "ah"
 	local list = self.BuildProfitList and self:BuildProfitList(filters) or {}
 	local added = 0
 	for _, e in ipairs(list) do
