@@ -308,6 +308,28 @@ function ns:RecordDemandOwnSale(itemID, qty)
 	end
 end
 
+local function EstimatePriorDropScans(st)
+	local scans = st.scans or 0
+	if scans <= 0 then
+		return 0
+	end
+	local fromHist = 0
+	if type(st.history) == "table" then
+		for _, h in ipairs(st.history) do
+			if type(h) == "table" and h.kind == "drop" then
+				fromHist = fromHist + 1
+			end
+		end
+	end
+	local fromTime = 0
+	local elapsed = st.elapsedSec or 0
+	if elapsed > 0 then
+		local activeSec = math.max(0, elapsed - (st.stagnantSec or 0))
+		fromTime = math.floor((activeSec / elapsed) * scans + 0.5)
+	end
+	return math.max(fromHist, fromTime)
+end
+
 local function AppendDemandHistory(st, entry)
 	st.history = st.history or {}
 	st.history[#st.history + 1] = entry
@@ -340,6 +362,9 @@ local function RecordBrowseObservation(itemID, curQty, curPrice, now)
 			return
 		end
 		if dt <= MAX_WINDOW_SEC then
+			if st.dropScans == nil then
+				st.dropScans = EstimatePriorDropScans(st)
+			end
 			local delta = curQty - st.lastQty
 			st.scans = (st.scans or 0) + 1
 			st.samples = (st.samples or 1) + 1
@@ -428,21 +453,21 @@ function ns:GetDemandInfo(itemID)
 	local hours = math.max(0.25, elapsedSec / 3600)
 	local rate = (unitsOut + ownSold * 1.5) / hours
 
-	local dropScans = st.dropScans
-	if dropScans == nil then
-		dropScans = 0
-		if type(st.history) == "table" then
-			for _, h in ipairs(st.history) do
-				if type(h) == "table" and h.kind == "drop" then
-					dropScans = dropScans + 1
+	local histDrops, histWindows = 0, 0
+	if type(st.history) == "table" then
+		for _, h in ipairs(st.history) do
+			if type(h) == "table" and h.kind ~= "init" and h.kind ~= "reset" then
+				histWindows = histWindows + 1
+				if h.kind == "drop" then
+					histDrops = histDrops + 1
 				end
 			end
-		elseif scans > 0 and elapsedSec > 0 then
-			local activeSec = math.max(0, elapsedSec - (st.stagnantSec or 0))
-			dropScans = math.floor((activeSec / elapsedSec) * scans + 0.5)
 		end
 	end
-	local dropRatio = (scans > 0) and (dropScans / scans) or 0
+	local timeDropRatio = (elapsedSec > 0) and math.max(0, (elapsedSec - (st.stagnantSec or 0)) / elapsedSec) or 0
+	local histDropRatio = (histWindows > 0) and (histDrops / histWindows) or 0
+	local countDropRatio = (scans > 0 and st.dropScans) and (st.dropScans / scans) or 0
+	local dropRatio = math.max(timeDropRatio, histDropRatio, countDropRatio)
 	local effectiveDropRatio = (scans < 4) and math.max(dropRatio, (unitsOut > 0) and 0.25 or 0) or dropRatio
 	local turnover = rate / math.max(5, tonumber(curQty) or 0)
 
