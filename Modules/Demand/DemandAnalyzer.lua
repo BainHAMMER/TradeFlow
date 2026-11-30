@@ -255,6 +255,7 @@ function ns:ImportTopProfitToDemand(limit)
 		filters[k] = v
 	end
 	filters.channel = "ah"
+	filters.onlyHot = false
 	local list = self.BuildProfitList and self:BuildProfitList(filters) or {}
 	local added = 0
 	for _, e in ipairs(list) do
@@ -278,6 +279,9 @@ function ns:ClearDemandStats()
 		self.realmDB.demandStats = {}
 		self.realmDB.demandWatch = {}
 	end
+	if self.InvalidateProfitCache then
+		self.InvalidateProfitCache()
+	end
 	local pMod = self.modules and self.modules.byId and self.modules.byId["profit"]
 	if pMod and pMod.view and pMod.view:IsVisible() and pMod.OnRefresh then
 		pMod:OnRefresh()
@@ -299,6 +303,9 @@ function ns:RecordDemandOwnSale(itemID, qty)
 	st.ownSoldUnits = (st.ownSoldUnits or 0) + qty
 	st.lastUpdated = now
 	PruneDemandStats(stats)
+	if self.InvalidateProfitCache then
+		self.InvalidateProfitCache()
+	end
 end
 
 local function AppendDemandHistory(st, entry)
@@ -512,6 +519,9 @@ local function FinishDemandBatch(aborted)
 			else
 				RecordBrowseObservation(itemID, 0, nil, now)
 			end
+		end
+		if ns.InvalidateProfitCache then
+			ns.InvalidateProfitCache()
 		end
 	end
 	local pMod = ns.modules and ns.modules.byId and ns.modules.byId["profit"]

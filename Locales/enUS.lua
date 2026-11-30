@@ -463,5 +463,7 @@ ns.Locales.en = {
 	["DEMAND_ADD_NOT_FOUND"] = "Demand: item not found. Use an item ID, drag-and-drop, or Shift-click an item link.",
 	["DEMAND_ADD_DONE"] = "Demand: added %s to monitoring.",
 	["DEMAND_ADD_ALREADY"] = "Demand: %s is already being monitored.",
+	["PROFIT_ONLY_HOT"] = "Hot only",
+	["PROFIT_ONLY_HOT_TIP"] = "Show only recipes with 'Hot' demand status according to the Demand Analyzer.",
 }
 

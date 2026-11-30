@@ -331,6 +331,7 @@ function ns:BuildProfitList(opts)
 	local sortBy = opts.sortBy or "profit" -- "profit" | "margin" | "craftable"
 	local profFilter = opts.profFilter or 0
 	local onlyOwned = opts.onlyOwned == true
+	local onlyHot = (opts.onlyHot == true) and (self.IsModuleEnabled and self:IsModuleEnabled("demand")) and (self.GetDemandInfo ~= nil) or false
 	local includeAlts = opts.includeAlts == true
 	local freshOnly = opts.freshOnly == true
 	local includeTrainer = opts.includeTrainer == true
@@ -345,6 +346,7 @@ function ns:BuildProfitList(opts)
 		sortBy,
 		tostring(profFilter),
 		onlyOwned and "1" or "0",
+		onlyHot and "1" or "0",
 		includeAlts and "1" or "0",
 		freshOnly and "1" or "0",
 		includeTrainer and "1" or "0",
@@ -477,7 +479,12 @@ function ns:BuildProfitList(opts)
 			end
 			local ageDays = gphInfo and gphInfo.ageDays or GetMaxAuctionAgeDays(outItemID, evalSource, breakdown)
 			local passFresh = (not freshOnly) or (not ageDays or ageDays <= 3)
-			if passFresh then
+			local passHot = true
+			if onlyHot then
+				local dInfo = (outItemID and outItemID > 0) and self:GetDemandInfo(outItemID) or nil
+				passHot = (dInfo ~= nil and dInfo.tier == "hot")
+			end
+			if passFresh and passHot then
 				local craftNow = 0
 				if not meta.isAlt and not meta.unlearnedSource and self.GetRecipeCraftCounts then
 					local direct, withCraft, _, _, withBank = self:GetRecipeCraftCounts(recipeID)

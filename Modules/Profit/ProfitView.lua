@@ -106,6 +106,7 @@ function ProfitMod:GetFilters()
 		sortBy = opts.profitSort or "profit",
 		profFilter = opts.profitProfFilter or 0,
 		onlyOwned = opts.profitOnlyOwned == true,
+		onlyHot = opts.profitOnlyHot == true,
 		includeAlts = opts.profitIncludeAlts == true,
 		freshOnly = opts.profitFreshOnly ~= false,
 		includeTrainer = opts.profitIncludeTrainer == true,
@@ -220,6 +221,7 @@ function ProfitMod:CreateView(parent)
 	end
 
 	f.cbOwned = MakeCheck(L["PROFIT_ONLY_OWNED"], "profitOnlyOwned", 6, sortBtn, 78, L["PROFIT_ONLY_OWNED_TIP"])
+	f.cbHotOnly = MakeCheck(L["PROFIT_ONLY_HOT"], "profitOnlyHot", 8, f.cbOwned.text, 78, L["PROFIT_ONLY_HOT_TIP"])
 
 	local profBtn = CreateFrame("Button", nil, top, "UIPanelButtonTemplate")
 	profBtn:SetSize(160, 20)
@@ -1726,6 +1728,10 @@ function ProfitMod:OnRefresh()
 	end
 	f.freshBtn:SetText(filters.freshOnly and L["PROFIT_FRESH_ON"] or L["PROFIT_FRESH_OFF"])
 	f.cbOwned:SetChecked(filters.onlyOwned)
+	if f.cbHotOnly then
+		f.cbHotOnly:SetShown(demandEnabled)
+		f.cbHotOnly:SetChecked(filters.onlyHot)
+	end
 	f.cbSrcTrainer:SetChecked(filters.includeTrainer)
 	f.cbSrcVendor:SetChecked(filters.includeVendor)
 	f.cbSrcOther:SetChecked(filters.includeOther)
