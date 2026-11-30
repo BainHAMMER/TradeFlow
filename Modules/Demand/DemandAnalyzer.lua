@@ -26,8 +26,65 @@ local autoScanTimer = nil
 local autoScanGen = 0
 local lastDemandScanAt = 0
 
+-- Чужие поиски на АХ (окно Blizzard, Auctionator, другие аддоны-сканеры) перезаписывают тот же
+-- список результатов браузера, что и наш SearchForItemKeys. Пока они идут, автоскан ждёт,
+-- а замер, во время которого пришёл чужой поиск, отбрасывается целиком.
+local FOREIGN_SEARCH_QUIET_SEC = 30
+local sendingOwnQuery = false
+local lastForeignSearchAt = -FOREIGN_SEARCH_QUIET_SEC
+
 local function IsDemandEnabled()
 	return ns.IsModuleEnabled and ns:IsModuleEnabled("demand")
+end
+
+local function BumpDemandRev()
+	ns.demandRev = (ns.demandRev or 0) + 1
+end
+
+local function OnForeignAuctionSearch(replacesBrowseResults)
+	if sendingOwnQuery then
+		return
+	end
+	lastForeignSearchAt = GetTime and GetTime() or 0
+	if replacesBrowseResults and activeDemandBatch then
+		activeDemandBatch.foreign = true
+	end
+end
+
+if hooksecurefunc and C_AuctionHouse then
+	for _, fn in ipairs({ "SendBrowseQuery", "SearchForItemKeys", "SearchForFavorites", "RequestMoreBrowseResults" }) do
+		if C_AuctionHouse[fn] then
+			hooksecurefunc(C_AuctionHouse, fn, function() OnForeignAuctionSearch(true) end)
+		end
+	end
+	-- Поиск лотов одного предмета список браузера не трогает, но значит, что игрок сейчас покупает
+	for _, fn in ipairs({ "SendSearchQuery", "SendSellSearchQuery" }) do
+		if C_AuctionHouse[fn] then
+			hooksecurefunc(C_AuctionHouse, fn, function() OnForeignAuctionSearch(false) end)
+		end
+	end
+end
+
+local function CallOwnAuctionQuery(fn, ...)
+	sendingOwnQuery = true
+	local ok = pcall(fn, ...)
+	sendingOwnQuery = false
+	return ok
+end
+
+local function IsAuctionHouseBusy()
+	local now = GetTime and GetTime() or 0
+	if now - lastForeignSearchAt < FOREIGN_SEARCH_QUIET_SEC then
+		return true
+	end
+	if AuctionHouseFrame and AuctionHouseFrame:IsShown() then
+		local dm = AuctionHouseFrame.displayMode
+		local modes = AuctionHouseFrameDisplayMode
+		if modes and dm and (dm == modes.ItemBuy or dm == modes.CommoditiesBuy) then
+			return true
+		end
+	end
+	return false
 end
 
 local function EnsureDemandDB()
@@ -126,7 +183,7 @@ local function ScheduleNextDemandAutoScan(delayOverride)
 		if not ns:IsDemandAutoScanEnabled() or not (ns.IsAuctionHouseOpen and ns.IsAuctionHouseOpen()) then
 			return
 		end
-		if IsOnAuctionSellTab() or (ns.IsSnipeBatchActive and ns:IsSnipeBatchActive()) or (InCombatLockdown and InCombatLockdown()) then
+		if IsOnAuctionSellTab() or IsAuctionHouseBusy() or (ns.IsSnipeBatchActive and ns:IsSnipeBatchActive()) or (InCombatLockdown and InCombatLockdown()) then
 			ScheduleNextDemandAutoScan(4)
 			return
 		end
@@ -308,9 +365,7 @@ function ns:RemoveDemandWatchItem(itemID)
 	if stats[itemID] then
 		stats[itemID] = nil
 	end
-	if self.InvalidateProfitCache then
-		self.InvalidateProfitCache()
-	end
+	BumpDemandRev()
 	return true
 end
 
@@ -356,9 +411,7 @@ function ns:ClearDemandStats(clearManual)
 			end
 		end
 	end
-	if self.InvalidateProfitCache then
-		self.InvalidateProfitCache()
-	end
+	BumpDemandRev()
 	local pMod = self.modules and self.modules.byId and self.modules.byId["profit"]
 	if pMod and pMod.view and pMod.view:IsVisible() and pMod.OnRefresh then
 		pMod:OnRefresh()
@@ -380,9 +433,7 @@ function ns:RecordDemandOwnSale(itemID, qty)
 	st.ownSoldUnits = (st.ownSoldUnits or 0) + qty
 	st.lastUpdated = now
 	PruneDemandStats(stats)
-	if self.InvalidateProfitCache then
-		self.InvalidateProfitCache()
-	end
+	BumpDemandRev()
 end
 
 local function EstimatePriorDropScans(st)
@@ -623,9 +674,9 @@ local function FinishDemandBatch(aborted)
 				RecordBrowseObservation(itemID, 0, nil, now)
 			end
 		end
-		if ns.InvalidateProfitCache then
-			ns.InvalidateProfitCache()
-		end
+		BumpDemandRev()
+	elseif b and b.foreign and not b.silent and ns.Print then
+		ns:Print(L["DEMAND_BUSY_FOREIGN"])
 	end
 	local pMod = ns.modules and ns.modules.byId and ns.modules.byId["profit"]
 	if pMod and pMod.view and pMod.view:IsVisible() and pMod.OnRefresh then
@@ -659,8 +710,7 @@ local function SendNextDemandChunk()
 			keys[#keys + 1] = { itemID = id }
 		end
 	end
-	local ok = pcall(C_AuctionHouse.SearchForItemKeys, keys, {})
-	if not ok then
+	if not CallOwnAuctionQuery(C_AuctionHouse.SearchForItemKeys, keys, {}) then
 		FinishDemandBatch(true)
 	end
 end
@@ -672,7 +722,10 @@ local function AbsorbBrowseResults(results)
 	end
 	for _, r in ipairs(results) do
 		local id = r and r.itemKey and r.itemKey.itemID
-		if id and b.expected[id] then
+		if id and not b.expected[id] then
+			-- SearchForItemKeys возвращает только запрошенные предметы: это выдача чужого поиска
+			b.foreign = true
+		elseif id then
 			local prev = b.results[id]
 			local qty = tonumber(r.totalQuantity) or 0
 			local price = (tonumber(r.minPrice) and r.minPrice > 0) and r.minPrice or nil
@@ -685,6 +738,24 @@ local function AbsorbBrowseResults(results)
 				end
 			end
 		end
+	end
+end
+
+local function ContinueDemandBatch()
+	local b = activeDemandBatch
+	if not b then
+		return
+	end
+	if b.foreign then
+		-- Список браузера перезаписал чужой поиск: часть предметов пропала бы из выдачи и
+		-- записалась бы как распроданная. Такой замер отбрасываем целиком.
+		FinishDemandBatch(true)
+		return
+	end
+	if C_AuctionHouse and C_AuctionHouse.HasFullBrowseResults and not C_AuctionHouse.HasFullBrowseResults() and C_AuctionHouse.RequestMoreBrowseResults then
+		CallOwnAuctionQuery(C_AuctionHouse.RequestMoreBrowseResults)
+	else
+		SendNextDemandChunk()
 	end
 end
 
@@ -742,11 +813,14 @@ function ns:RunDemandScan(silent)
 		chunks = chunks,
 		chunkIdx = 0,
 		results = {},
+		silent = silent and true or false,
 	}
 	if C_Timer and C_Timer.NewTimer then
 		activeDemandBatch.timeoutTimer = C_Timer.NewTimer(12, function()
 			if activeDemandBatch and activeDemandBatch.token == tok then
-				FinishDemandBatch(false)
+				-- Ответ не пришёл (или пришёл не весь): без него отсутствие предмета в выдаче
+				-- нельзя считать нулевым остатком, иначе весь список выглядит распроданным.
+				FinishDemandBatch(true)
 			end
 		end)
 	end
@@ -778,18 +852,10 @@ evFrame:SetScript("OnEvent", function(_, event, arg1)
 		if C_AuctionHouse and C_AuctionHouse.GetBrowseResults then
 			AbsorbBrowseResults(C_AuctionHouse.GetBrowseResults())
 		end
-		if C_AuctionHouse and C_AuctionHouse.HasFullBrowseResults and not C_AuctionHouse.HasFullBrowseResults() and C_AuctionHouse.RequestMoreBrowseResults then
-			pcall(C_AuctionHouse.RequestMoreBrowseResults)
-		else
-			SendNextDemandChunk()
-		end
+		ContinueDemandBatch()
 	elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and activeDemandBatch and type(arg1) == "table" then
 		AbsorbBrowseResults(arg1)
-		if C_AuctionHouse and C_AuctionHouse.HasFullBrowseResults and not C_AuctionHouse.HasFullBrowseResults() and C_AuctionHouse.RequestMoreBrowseResults then
-			pcall(C_AuctionHouse.RequestMoreBrowseResults)
-		else
-			SendNextDemandChunk()
-		end
+		ContinueDemandBatch()
 	end
 end)
 

@@ -446,6 +446,7 @@ ns.Locales.en = {
 	["DEMAND_EMPTY"] = "No tracked recipes yet. Favorite recipes (Right-click) or click '+ Top 20'.",
 	["DEMAND_NEED_AH"] = "Open the Auction House to sample demand.",
 	["DEMAND_BUSY_SNIPER"] = "Sniper scan is in progress - try sampling again in a moment.",
+	["DEMAND_BUSY_FOREIGN"] = "Demand sampling aborted: another Auction House search is running - try again later.",
 	["DEMAND_NO_ITEMS"] = "No items to sample: favorite some recipes or click '+ Top 20'.",
 	["DEMAND_TIER_HOT"] = "Hot",
 	["DEMAND_TIER_WARM"] = "Warm",

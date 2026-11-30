@@ -15,10 +15,11 @@ local function GetDisenchantCastTime()
 	end
 	return DEFAULT_DISENCHANT_TIME
 end
-local profitCache = nil
-local profitCacheKey = nil
-local profitCachePriceRev = -1
-local profitCacheInvRev = -1
+-- Несколько списков сразу: вкладка «Прибыль» и авто-добор модуля «Спрос» строят список
+-- с разными фильтрами, и с одной ячейкой кэша они вытесняли друг друга.
+local PROFIT_CACHE_MAX_KEYS = 4
+local profitCache = {}
+local profitCacheCount = 0
 
 local function EvalRecipeForChannel(rec, craftCost, alts, channel)
 	if not craftCost then
@@ -318,8 +319,8 @@ local function EvaluateGoldPerHour(recipeID, evalOut, outItemID, outSource)
 end
 
 function ns.InvalidateProfitCache()
-	profitCache = nil
-	profitCacheKey = nil
+	profitCache = {}
+	profitCacheCount = 0
 end
 
 -- Возвращает отсортированный список прибыльных рецептов:
@@ -353,11 +354,14 @@ function ns:BuildProfitList(opts)
 		includeVendor and "1" or "0",
 		includeOther and "1" or "0",
 		tostring(playerFaction or ""),
+		-- Данные спроса влияют на список только через «Только горячие» и сортировку по спросу
+		(onlyHot or sortBy == "demand") and tostring(self.demandRev or 0) or "",
 	}, "|")
 	local curPriceRev = self.GetPriceRevision and self:GetPriceRevision() or 0
 	local curInvRev = self.invRev or 0
-	if profitCache and profitCacheKey == key and profitCachePriceRev == curPriceRev and profitCacheInvRev == curInvRev then
-		return profitCache
+	local cached = profitCache[key]
+	if cached and cached.priceRev == curPriceRev and cached.invRev == curInvRev then
+		return cached.entries
 	end
 
 	local includeAnyUnlearned = includeTrainer or includeVendor or includeOther
@@ -572,9 +576,13 @@ function ns:BuildProfitList(opts)
 		return a.recipeID < b.recipeID
 	end)
 
-	profitCache = entries
-	profitCacheKey = key
-	profitCachePriceRev = curPriceRev
-	profitCacheInvRev = curInvRev
+	if not profitCache[key] then
+		if profitCacheCount >= PROFIT_CACHE_MAX_KEYS then
+			profitCache = {}
+			profitCacheCount = 0
+		end
+		profitCacheCount = profitCacheCount + 1
+	end
+	profitCache[key] = { entries = entries, priceRev = curPriceRev, invRev = curInvRev }
 	return entries
 end
