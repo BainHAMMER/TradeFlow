@@ -48,8 +48,7 @@ local function IsProfitEnabled()
 end
 
 local function HasAuctionator()
-	local api = _G.Auctionator and Auctionator.API and Auctionator.API.v1
-	return api ~= nil
+	return ns.HasAuctionator()
 end
 
 function ns:HasAuctionatorForLog()
@@ -169,15 +168,19 @@ local function ScanOwnedAuctionsPending()
 		local info = C_AuctionHouse.GetOwnedAuctionInfo(i)
 		if info then
 			local qty = math.max(1, tonumber(info.quantity) or 1)
-			local unitPrice = (tonumber(info.buyoutAmount) and info.buyoutAmount > 0 and info.buyoutAmount)
+			local amt = (tonumber(info.buyoutAmount) and info.buyoutAmount > 0 and info.buyoutAmount)
 				or tonumber(info.bidAmount) or 0
-			local gross = unitPrice * qty
-			local net = math.floor(gross * 0.95 + 0.5)
 			if info.status == soldStatus then
+				-- Для проданных лотов (status == Sold) buyoutAmount в GetOwnedAuctionInfo уже равен полной сумме лота,
+				-- а не цене за 1 шт. (в отличие от активных commodity-лотов).
+				local gross = amt
+				local net = math.floor(gross * 0.95 + 0.5)
 				ahSoldGross = ahSoldGross + gross
 				ahSoldNet = ahSoldNet + net
 				ahSoldCount = ahSoldCount + 1
 			else
+				local gross = amt * qty
+				local net = math.floor(gross * 0.95 + 0.5)
 				activeGross = activeGross + gross
 				activeNet = activeNet + net
 				activeCount = activeCount + 1
@@ -1201,51 +1204,8 @@ local function IsInTradeFlowVendorScope(itemID)
 	return IsInTradeFlowAhScope(itemID)
 end
 
-local function GetMerchantSlotItemID(slot)
-	if not slot then
-		return nil
-	end
-	if GetMerchantItemID then
-		local id = GetMerchantItemID(slot)
-		if id and id > 0 then
-			return id
-		end
-	end
-	if GetMerchantItemLink then
-		local link = GetMerchantItemLink(slot)
-		local id = link and tonumber(link:match("item:(%d+)"))
-		if id and id > 0 then
-			return id
-		end
-	end
-	if C_MerchantFrame and C_MerchantFrame.GetItemLink then
-		local link = C_MerchantFrame.GetItemLink(slot)
-		local id = link and tonumber(link:match("item:(%d+)"))
-		if id and id > 0 then
-			return id
-		end
-	end
-	return nil
-end
-
-local function GetMerchantSlotInfo(slot)
-	if not slot then
-		return nil
-	end
-	if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
-		local info = C_MerchantFrame.GetItemInfo(slot)
-		if info then
-			local canBuy = (info.isPurchasable ~= false) and not info.hasExtendedCost
-			return info.price or 0, math.max(1, info.stackCount or 1), info.numAvailable or -1, canBuy
-		end
-	end
-	if GetMerchantItemInfo then
-		local _, _, price, stackSize, numAvailable, isPurchasable, _, extendedCost = GetMerchantItemInfo(slot)
-		local canBuy = (isPurchasable ~= false) and not extendedCost
-		return price or 0, math.max(1, stackSize or 1), numAvailable or -1, canBuy
-	end
-	return nil
-end
+local GetMerchantSlotItemID = ns.GetMerchantSlotItemID
+local GetMerchantSlotInfo = ns.GetMerchantSlotInfo
 
 local function ScanMerchantCatalog(initSnap)
 	merchantCatalog = merchantCatalog or {}

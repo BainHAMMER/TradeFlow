@@ -1,7 +1,7 @@
 local ADDON_NAME, ns = ...
 local L = ns.L
 
-ns.VERSION = "1.0.19"
+ns.VERSION = "1.1.0"
 ns.ICON = "Interface\\AddOns\\TradeFlow\\Media\\Icon"
 
 -- Сопоставление skillLine <-> базовое заклинание профессии для открытия окна
@@ -15,9 +15,16 @@ ns.PROF_SPELLS = {
 	[165] = 2108,  -- Leatherworking
 	[186] = 2575,  -- Mining (2575 Горное дело / 2656 Выплавка металлов)
 	[197] = 3908,  -- Tailoring
+	[393] = 8613,  -- Skinning
+	[182] = 2366,  -- Herbalism
+	[356] = 7620,  -- Fishing
+	[755] = 25229, -- Jewelcrafting
+	[773] = 45357, -- Inscription
+	[776] = 53428, -- Runeforging
+	[40]  = 2842,  -- Poisons
 }
 
--- Русские и английские названия профессий -> skillLine (на WoW Forever клиент часто возвращает кастомные ID вроде 8167/8175)
+-- Русские и английские названия профессий -> skillLine (на WoW Forever клиент часто возвращает собственные ID вроде 8167/8175)
 ns.PROF_NAME_TO_SKILLLINE = {
 	["Alchemy"] = 171,        ["Алхимия"] = 171,
 	["Blacksmithing"] = 164,  ["Кузнечное дело"] = 164,
@@ -29,6 +36,13 @@ ns.PROF_NAME_TO_SKILLLINE = {
 	["Mining"] = 186,         ["Горное дело"] = 186,
 	["Smelting"] = 186,       ["Выплавка металлов"] = 186,
 	["Tailoring"] = 197,      ["Портняжное дело"] = 197,
+	["Skinning"] = 393,       ["Снятие шкур"] = 393,
+	["Herbalism"] = 182,      ["Травничество"] = 182,
+	["Fishing"] = 356,        ["Рыбная ловля"] = 356,
+	["Jewelcrafting"] = 755,  ["Ювелирное дело"] = 755,
+	["Inscription"] = 773,    ["Начертание"] = 773,
+	["Runeforging"] = 776,    ["Ковка рун"] = 776,
+	["Poisons"] = 40,         ["Яды"] = 40,
 }
 
 ns.PROF_ICONS = {
@@ -41,6 +55,13 @@ ns.PROF_ICONS = {
 	[165] = "Interface\\Icons\\INV_Misc_ArmorKit_17",
 	[186] = "Interface\\Icons\\Trade_Mining",
 	[197] = "Interface\\Icons\\Trade_Tailoring",
+	[393] = "Interface\\Icons\\INV_Misc_Pelt_Wolf_01",
+	[182] = "Interface\\Icons\\Spell_Nature_NatureTouchGrow",
+	[356] = "Interface\\Icons\\Trade_Fishing",
+	[755] = "Interface\\Icons\\INV_Misc_Gem_01",
+	[773] = "Interface\\Icons\\INV_Inscription_Tradeskill01",
+	[776] = "Interface\\Icons\\Spell_DeathKnight_FrozenRuneWeapon",
+	[40]  = "Interface\\Icons\\Trade_BrewPoison",
 }
 
 ns.DIFFICULTY_COLORS = {
@@ -180,6 +201,263 @@ local function SafeString(v)
 	return (type(v) == "string") and v or nil
 end
 ns.SafeString = SafeString
+
+-- Регистронезависимое приведение UTF-8 (ASCII + кириллица А-Я, Ё) к нижнему регистру для поиска
+local UTF8_CYR_LOWER = { ["\208\129"] = "\209\145" }
+for b = 144, 159 do
+	UTF8_CYR_LOWER["\208" .. string.char(b)] = "\208" .. string.char(b + 32)
+end
+for b = 160, 175 do
+	UTF8_CYR_LOWER["\208" .. string.char(b)] = "\209" .. string.char(b - 32)
+end
+
+function ns.Utf8Lower(str)
+	if type(str) ~= "string" or str == "" then
+		return ""
+	end
+	return (str:lower():gsub("\208[\129\144-\175]", UTF8_CYR_LOWER))
+end
+
+-- Общие проверки API и слотов торговца
+function ns.IsAuctionHouseOpen()
+	return (AuctionHouseFrame and AuctionHouseFrame:IsShown())
+		or (AuctionFrame and AuctionFrame:IsShown())
+end
+
+function ns.HasAuctionator()
+	return Auctionator and Auctionator.API and Auctionator.API.v1
+		and type(Auctionator.API.v1.GetAuctionPriceByItemID) == "function"
+end
+
+function ns.GetMerchantSlotItemID(slot)
+	if not slot then
+		return nil
+	end
+	if GetMerchantItemID then
+		local id = GetMerchantItemID(slot)
+		if id and id > 0 then
+			return id
+		end
+	end
+	if GetMerchantItemLink then
+		local link = GetMerchantItemLink(slot)
+		local id = link and tonumber(link:match("item:(%d+)"))
+		if id and id > 0 then
+			return id
+		end
+	end
+	if C_MerchantFrame and C_MerchantFrame.GetItemLink then
+		local link = C_MerchantFrame.GetItemLink(slot)
+		local id = link and tonumber(link:match("item:(%d+)"))
+		if id and id > 0 then
+			return id
+		end
+	end
+	return nil
+end
+
+function ns.GetMerchantSlotInfo(slot)
+	if not slot then
+		return nil
+	end
+	if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+		local info = C_MerchantFrame.GetItemInfo(slot)
+		if info then
+			local canBuy = (info.isPurchasable ~= false) and not info.hasExtendedCost
+			return info.price or 0, math.max(1, info.stackCount or 1), info.numAvailable or -1, canBuy
+		end
+	elseif GetMerchantItemInfo then
+		local _, _, price, stackSize, numAvailable, isPurchasable, _, extendedCost = GetMerchantItemInfo(slot)
+		local canBuy = (isPurchasable ~= false) and not extendedCost
+		return price or 0, math.max(1, stackSize or 1), numAvailable or -1, canBuy
+	end
+	return nil
+end
+
+-- Общие UI-фабрики (панель, чекбокс, диалоговое окно, скроллбар)
+function ns.StylePanel(frame, bgR, bgG, bgB, bgA, brR, brG, brB, brA)
+	frame:SetBackdrop({
+		bgFile = "Interface\\Buttons\\WHITE8X8",
+		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+		tile = true, tileSize = 16, edgeSize = 12,
+		insets = { left = 3, right = 3, top = 3, bottom = 3 },
+	})
+	frame:SetBackdropColor(bgR or 0.08, bgG or 0.07, bgB or 0.06, bgA or 0.94)
+	frame:SetBackdropBorderColor(brR or 0.55, brG or 0.44, brB or 0.22, brA or 0.95)
+end
+
+function ns.CreateCheckButton(parent, opts)
+	opts = opts or {}
+	local cb = CreateFrame("CheckButton", opts.name, parent, "UICheckButtonTemplate")
+	local sz = opts.size or 20
+	cb:SetSize(sz, sz)
+	cb.text = cb:CreateFontString(nil, "OVERLAY", opts.font or "GameFontHighlightSmall")
+	cb.text:SetPoint("LEFT", cb, "RIGHT", opts.textGap or 2, 0)
+	if opts.textWidth then
+		cb.text:SetWidth(opts.textWidth)
+		cb.text:SetJustifyH("LEFT")
+		cb.text:SetWordWrap(opts.wordWrap == true)
+	end
+	if opts.label then
+		cb.text:SetText(opts.label)
+	end
+	local hitW = opts.hitWidth
+	if not hitW then
+		local rawW = math.ceil((cb.text.GetStringWidth and cb.text:GetStringWidth()) or 0)
+		if rawW < 20 then
+			rawW = opts.fallbackHitWidth or opts.maxHitWidth or 80
+		end
+		local strW = rawW + 6
+		hitW = opts.maxHitWidth and math.min(opts.maxHitWidth, strW) or strW
+	end
+	cb:SetHitRectInsets(0, -math.max(0, hitW), 0, 0)
+	if opts.tooltipTitle or opts.tooltipText then
+		cb:SetScript("OnEnter", function(self)
+			local title = type(opts.tooltipTitle) == "function" and opts.tooltipTitle() or opts.tooltipTitle
+			local body = type(opts.tooltipText) == "function" and opts.tooltipText() or opts.tooltipText
+			if not title and not body then
+				return
+			end
+			GameTooltip:SetOwner(self, opts.tooltipAnchor or "ANCHOR_TOP")
+			if title then
+				GameTooltip:SetText(title, 1, 0.82, 0)
+			end
+			if body then
+				GameTooltip:AddLine(body, 0.9, 0.9, 0.9, true)
+			end
+			GameTooltip:Show()
+		end)
+		cb:SetScript("OnLeave", function()
+			GameTooltip:Hide()
+		end)
+	end
+	if opts.onClick then
+		cb:SetScript("OnClick", opts.onClick)
+	end
+	return cb
+end
+
+function ns.CreateDialogFrame(name, opts)
+	opts = opts or {}
+	local dlg = CreateFrame("Frame", name, opts.parent or UIParent, "BackdropTemplate")
+	dlg:SetSize(opts.width or 360, opts.height or 240)
+	dlg:SetPoint(opts.point or "CENTER", opts.relTo or UIParent, opts.relPoint or "CENTER", opts.x or 0, opts.y or 0)
+	dlg:SetFrameStrata(opts.strata or "DIALOG")
+	dlg:SetToplevel(true)
+	dlg:SetClampedToScreen(true)
+	dlg:SetMovable(true)
+	dlg:EnableMouse(true)
+	dlg:RegisterForDrag("LeftButton")
+	dlg:SetScript("OnDragStart", dlg.StartMoving)
+	dlg:SetScript("OnDragStop", dlg.StopMovingOrSizing)
+	ns.StylePanel(dlg, opts.bgR or 0.08, opts.bgG or 0.07, opts.bgB or 0.06, opts.bgA or 0.97, opts.brR, opts.brG, opts.brB, opts.brA)
+
+	if name and type(UISpecialFrames) == "table" then
+		local found = false
+		for _, v in ipairs(UISpecialFrames) do
+			if v == name then
+				found = true
+				break
+			end
+		end
+		if not found then
+			table.insert(UISpecialFrames, name)
+		end
+	end
+
+	local closeBtn = CreateFrame("Button", nil, dlg, "UIPanelCloseButton")
+	closeBtn:SetPoint("TOPRIGHT", -3, -3)
+	dlg.closeBtn = closeBtn
+
+	if opts.title then
+		dlg.title = dlg:CreateFontString(nil, "OVERLAY", opts.titleFont or "GameFontNormal")
+		dlg.title:SetPoint("TOPLEFT", 12, -10)
+		dlg.title:SetText(opts.title)
+	end
+
+	return dlg
+end
+
+function ns.CreateListScrollBar(listBox, opts)
+	opts = opts or {}
+	local sb = CreateFrame("Slider", nil, listBox, "BackdropTemplate")
+	sb:SetPoint("TOPRIGHT", listBox, "TOPRIGHT", opts.rightOff or -4, opts.topOff or -6)
+	sb:SetPoint("BOTTOMRIGHT", listBox, "BOTTOMRIGHT", opts.rightOff or -4, opts.bottomOff or 6)
+	sb:SetWidth(opts.width or 10)
+	sb:SetOrientation("VERTICAL")
+	sb:SetValueStep(1)
+	if sb.SetObeyStepOnDrag then
+		sb:SetObeyStepOnDrag(true)
+	end
+	sb:SetMinMaxValues(0, 0)
+	sb:SetValue(0)
+	sb:SetBackdrop({
+		bgFile = "Interface\\Buttons\\WHITE8X8",
+		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+		tile = true, tileSize = 8, edgeSize = 8,
+		insets = { left = 2, right = 2, top = 2, bottom = 2 },
+	})
+	sb:SetBackdropColor(0.02, 0.02, 0.02, 0.85)
+	sb:SetBackdropBorderColor(0.45, 0.36, 0.18, 0.8)
+	local thumb = sb:CreateTexture(nil, "ARTWORK")
+	thumb:SetColorTexture(0.85, 0.68, 0.22, 0.85)
+	thumb:SetSize(6, 28)
+	sb:SetThumbTexture(thumb)
+	sb.thumb = thumb
+	sb:EnableMouseWheel(true)
+	if opts.onWheel then
+		sb:SetScript("OnMouseWheel", function(_, delta)
+			opts.onWheel(delta)
+		end)
+	end
+	sb:SetScript("OnValueChanged", function(self, value)
+		if self._updating then
+			return
+		end
+		if opts.onValueChanged then
+			opts.onValueChanged(math.floor((value or 0) + 0.5))
+		end
+	end)
+	function sb:Sync(total, visible, offset)
+		local maxOff = math.max(0, (total or 0) - (visible or 1))
+		self._updating = true
+		self:SetMinMaxValues(0, maxOff)
+		self:SetValue(math.max(0, math.min(maxOff, offset or 0)))
+		self._updating = false
+		if maxOff > 0 then
+			self:Show()
+			local h = self:GetHeight() or 120
+			local ratio = math.min(1, (visible or 1) / math.max(1, total or 1))
+			self.thumb:SetHeight(math.max(18, math.floor(h * ratio)))
+		else
+			self:Hide()
+		end
+	end
+	sb:Hide()
+	return sb
+end
+
+function ns.AttachTooltip(frame, titleOrFn, bodyOrFn, anchor)
+	if not frame then
+		return
+	end
+	frame:SetScript("OnEnter", function(self)
+		local title = type(titleOrFn) == "function" and titleOrFn(self) or titleOrFn
+		local body = type(bodyOrFn) == "function" and bodyOrFn(self) or bodyOrFn
+		if not title and not body then
+			return
+		end
+		GameTooltip:SetOwner(self, anchor or "ANCHOR_TOP")
+		if title then
+			GameTooltip:SetText(title, 1, 0.82, 0)
+		end
+		if body then
+			GameTooltip:AddLine(body, 0.9, 0.9, 0.9, true)
+		end
+		GameTooltip:Show()
+	end)
+	frame:SetScript("OnLeave", GameTooltip_Hide)
+end
 
 -- Базовый кулдаун рецепта в секундах (0 если нет КД), по данным клиента
 function ns:GetRecipeBaseCooldown(recipeID)
@@ -700,6 +978,63 @@ function ns.NormalizeSkillLine(id, name)
 	return id
 end
 
+local function ResolveProfessionSpellID(norm, name, numAbilities, spellOffset)
+	if norm == 186 and IsPlayerSpell and IsPlayerSpell(2656) then
+		return 2656
+	end
+	if type(spellOffset) == "number" and type(numAbilities) == "number" and numAbilities > 0 then
+		local firstSpellID = nil
+		for j = 1, numAbilities do
+			local slot = spellOffset + j
+			local spID, isPassive
+			if C_SpellBook and C_SpellBook.GetSpellBookItemInfo then
+				local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or 0
+				local ok, info = pcall(C_SpellBook.GetSpellBookItemInfo, slot, bank)
+				if ok and type(info) == "table" and info.spellID and info.spellID > 0 then
+					spID = info.spellID
+					isPassive = info.isPassive == true
+				end
+			elseif GetSpellBookItemInfo then
+				local ok, _, id = pcall(GetSpellBookItemInfo, slot, "spell")
+				if ok and type(id) == "number" and id > 0 then
+					spID = id
+					if IsPassiveSpell then
+						isPassive = IsPassiveSpell(id) == true
+					end
+				end
+			end
+			if spID then
+				if not firstSpellID then
+					firstSpellID = spID
+				end
+				if not isPassive then
+					return spID
+				end
+			end
+		end
+		if firstSpellID then
+			return firstSpellID
+		end
+	end
+	if norm and ns.PROF_SPELLS[norm] then
+		return ns.PROF_SPELLS[norm]
+	end
+	if name and name ~= "" then
+		if C_Spell and C_Spell.GetSpellInfo then
+			local ok, info = pcall(C_Spell.GetSpellInfo, name)
+			if ok and type(info) == "table" and info.spellID and info.spellID > 0 then
+				return info.spellID
+			end
+		elseif GetSpellInfo then
+			local _, _, _, _, _, _, spID = GetSpellInfo(name)
+			if spID and spID > 0 then
+				return spID
+			end
+		end
+	end
+	return nil
+end
+
 function ns:ScanPlayerProfessions()
 	local found = {}
 	if GetProfessions and GetProfessionInfo then
@@ -707,9 +1042,9 @@ function ns:ScanPlayerProfessions()
 		for i = 1, 7 do
 			local idx = slots[i]
 			if idx then
-				local name, icon, rank, maxRank, _, _, skillLine = GetProfessionInfo(idx)
+				local name, icon, rank, maxRank, numAbilities, spellOffset, skillLine = GetProfessionInfo(idx)
 				local norm = ns.NormalizeSkillLine(skillLine, name)
-				if norm and self.PROF_SPELLS[norm] then
+				if type(norm) == "number" and norm > 0 then
 					found[norm] = {
 						skillLine = norm,
 						professionID = skillLine,
@@ -717,7 +1052,7 @@ function ns:ScanPlayerProfessions()
 						rank = rank or 1,
 						maxRank = maxRank or 75,
 						icon = icon or self.PROF_ICONS[norm],
-						spellID = (norm == 186 and IsPlayerSpell and IsPlayerSpell(2656) and 2656) or self.PROF_SPELLS[norm],
+						spellID = ResolveProfessionSpellID(norm, name, numAbilities, spellOffset),
 					}
 				end
 			end
@@ -725,14 +1060,22 @@ function ns:ScanPlayerProfessions()
 	end
 	for sl, spellID in pairs(self.PROF_SPELLS) do
 		if not found[sl] and IsPlayerSpell and (IsPlayerSpell(spellID) or (sl == 186 and IsPlayerSpell(2656))) then
+			local prev = self.playerProfessions[sl]
 			found[sl] = {
 				skillLine = sl,
-				name = self:GetProfessionName(sl),
-				rank = (self.playerProfessions[sl] and self.playerProfessions[sl].rank) or 1,
-				maxRank = (self.playerProfessions[sl] and self.playerProfessions[sl].maxRank) or 75,
-				icon = self.PROF_ICONS[sl],
+				professionID = (prev and prev.professionID) or sl,
+				name = (prev and prev.name) or self:GetProfessionName(sl),
+				rank = (prev and prev.rank) or 1,
+				maxRank = (prev and prev.maxRank) or 75,
+				icon = (prev and prev.icon) or self.PROF_ICONS[sl],
 				spellID = (sl == 186 and IsPlayerSpell(2656) and 2656) or spellID,
 			}
+		end
+	end
+	-- Сохраняем классовые и прочие профессии, открытые через окно TradeSkill (не входящие в GetProfessions)
+	for sl, prev in pairs(self.playerProfessions or {}) do
+		if not found[sl] and type(prev) == "table" and prev.fromTradeSkill then
+			found[sl] = prev
 		end
 	end
 	if next(found) then
@@ -970,25 +1313,39 @@ function ns:ScanActiveTradeSkill(preserveSkillLine)
 	local maxRank = NonZero(childInfo and childInfo.maxSkillLevel) or NonZero(baseInfo and baseInfo.maxSkillLevel) or 0
 
 	local skillLine = ns.NormalizeSkillLine(rawID, rawName)
-	if not skillLine or not self.PROF_SPELLS[skillLine] then
+	if type(skillLine) ~= "number" or skillLine <= 0 then
 		return false
 	end
 
-	if not (preserveSkillLine and self.currentSkillLine and self.PROF_SPELLS[self.currentSkillLine]) then
+	if not (preserveSkillLine and self.currentSkillLine and self.playerProfessions[self.currentSkillLine]) then
 		self.currentSkillLine = skillLine
 	end
 	local prevProf = self.playerProfessions[skillLine]
 	local addedProf = (prevProf == nil)
+	local resolvedSpell = (prevProf and prevProf.spellID) or ResolveProfessionSpellID(skillLine, rawName)
+	local apiTex = nil
+	if C_TradeSkillUI.GetTradeSkillTexture then
+		local okTex, tex = pcall(C_TradeSkillUI.GetTradeSkillTexture, rawID or skillLine)
+		if okTex and tex then
+			apiTex = tex
+		end
+	end
+	local resolvedIcon = (prevProf and prevProf.icon)
+		or self.PROF_ICONS[skillLine]
+		or apiTex
+		or (resolvedSpell and C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(resolvedSpell))
+		or "Interface\\Icons\\Trade_BlackSmithing"
 	self.playerProfessions[skillLine] = {
 		skillLine = skillLine,
 		professionID = (rawID and rawID > 0 and rawID) or (prevProf and prevProf.professionID) or skillLine,
-		name = rawName or self:GetProfessionName(skillLine),
+		name = rawName or (prevProf and prevProf.name) or self:GetProfessionName(skillLine),
 		rank = rank > 0 and rank or ((prevProf and prevProf.rank) or 1),
 		maxRank = maxRank > 0 and maxRank or ((prevProf and prevProf.maxRank) or 75),
 		-- Значок из GetProfessionInfo (ScanPlayerProfessions) не заменяем: у горного дела
 		-- открывается «Выплавка металлов», и значок в шапке менялся с кирки на выплавку
-		icon = (prevProf and prevProf.icon) or self.PROF_ICONS[skillLine],
-		spellID = self.PROF_SPELLS[skillLine],
+		icon = resolvedIcon,
+		spellID = resolvedSpell,
+		fromTradeSkill = (prevProf and prevProf.fromTradeSkill) or addedProf or nil,
 	}
 
 	self.categoriesBySkill[skillLine] = self.categoriesBySkill[skillLine] or {}
@@ -1089,6 +1446,28 @@ function ns:ScanActiveTradeSkill(preserveSkillLine)
 			live.recipeType = recipeType
 			live.sourceText = (type(info.sourceText) == "string" and info.sourceText ~= "") and info.sourceText or nil
 			self.liveRecipes[recipeID] = live
+
+			-- Регистрируем живой рецепт в RecipesBySkill, чтобы рецепты собирательных и классовых профессий
+			-- (которых нет в статической базе) отображались в списке слева, очереди и калькуляторе прибыли
+			self.RecipesBySkill = self.RecipesBySkill or {}
+			local skillList = self.RecipesBySkill[live.skillLine]
+			if not skillList then
+				skillList = {}
+				self.RecipesBySkill[live.skillLine] = skillList
+			end
+			self._recipeInSkill = self._recipeInSkill or {}
+			local seenSkill = self._recipeInSkill[live.skillLine]
+			if not seenSkill then
+				seenSkill = {}
+				for _, existingID in ipairs(skillList) do
+					seenSkill[existingID] = true
+				end
+				self._recipeInSkill[live.skillLine] = seenSkill
+			end
+			if not seenSkill[recipeID] then
+				seenSkill[recipeID] = true
+				skillList[#skillList + 1] = recipeID
+			end
 
 			if outItemID and outItemID > 0 and self.RegisterProducedItem then
 				self:RegisterProducedItem(outItemID, recipeID)
@@ -1218,7 +1597,7 @@ function ns:GetActiveClientSkillLine()
 		or NonEmpty(baseInfo and baseInfo.professionName)
 		or NonEmpty(childInfo and childInfo.professionName)
 	local norm = ns.NormalizeSkillLine(rawID, rawName)
-	if norm and self.PROF_SPELLS[norm] then
+	if type(norm) == "number" and norm > 0 then
 		return norm
 	end
 	if C_TradeSkillUI.GetAllRecipeIDs then
@@ -1276,7 +1655,7 @@ function ns:GetProfessionSpellAttr(skillLine)
 		or (profInfo and profInfo.spellID)
 		or (self.PROF_SPELLS and self.PROF_SPELLS[skillLine])
 	if not spellID then
-		return nil
+		return (profInfo and profInfo.name and profInfo.name ~= "") and profInfo.name or nil
 	end
 	local spellName = (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(spellID))
 		or (GetSpellInfo and GetSpellInfo(spellID))

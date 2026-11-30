@@ -90,25 +90,35 @@ function ns:CreateQueueAndShoppingView(parent)
 	local listBox = CreateFrame("Frame", nil, f, "BackdropTemplate")
 	listBox:SetPoint("TOPLEFT", 8, -32)
 	listBox:SetPoint("BOTTOMRIGHT", -8, 34)
-	listBox:SetBackdrop({
-		bgFile = "Interface\\Buttons\\WHITE8X8",
-		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-		tile = true, tileSize = 16, edgeSize = 10,
-		insets = { left = 2, right = 2, top = 2, bottom = 2 },
-	})
-	listBox:SetBackdropColor(0.05, 0.05, 0.05, 0.85)
-	listBox:SetBackdropBorderColor(0.42, 0.35, 0.22, 0.9)
+	ns.StylePanel(listBox, 0.05, 0.05, 0.05, 0.85, 0.42, 0.35, 0.22, 0.9)
 	listBox:EnableMouseWheel(true)
 
 	f.offset = 0
 	f.rows = {}
 
-	listBox:SetScript("OnMouseWheel", function(_, delta)
+	local function ScrollQueueByDelta(delta)
 		local count = (f.activeMode == "queue") and #ns:GetQueue() or #(f.shoppingCache or {})
 		local maxOff = math.max(0, count - VISIBLE_ROWS)
 		f.offset = math.max(0, math.min(maxOff, f.offset - delta))
 		ns:RenderQueueOrShoppingRows()
+	end
+
+	listBox:SetScript("OnMouseWheel", function(_, delta)
+		ScrollQueueByDelta(delta)
 	end)
+
+	f.scrollBar = ns.CreateListScrollBar(listBox, {
+		onWheel = ScrollQueueByDelta,
+		onValueChanged = function(newOff)
+			local count = (f.activeMode == "queue") and #ns:GetQueue() or #(f.shoppingCache or {})
+			local maxOff = math.max(0, count - VISIBLE_ROWS)
+			newOff = math.max(0, math.min(maxOff, newOff))
+			if newOff ~= f.offset then
+				f.offset = newOff
+				ns:RenderQueueOrShoppingRows()
+			end
+		end,
+	})
 
 	f.emptyLabel = listBox:CreateFontString(nil, "OVERLAY", "GameFontDisable")
 	f.emptyLabel:SetPoint("CENTER", 0, 0)
@@ -118,7 +128,7 @@ function ns:CreateQueueAndShoppingView(parent)
 		local row = CreateFrame("Button", nil, listBox)
 		row:SetHeight(ROW_H)
 		row:SetPoint("TOPLEFT", 4, -4 - (i - 1) * ROW_H)
-		row:SetPoint("TOPRIGHT", -6, -4 - (i - 1) * ROW_H)
+		row:SetPoint("TOPRIGHT", -16, -4 - (i - 1) * ROW_H)
 
 		row.bg = row:CreateTexture(nil, "BACKGROUND")
 		row.bg:SetAllPoints()
@@ -160,6 +170,7 @@ function ns:CreateQueueAndShoppingView(parent)
 		row.downBtn:SetSize(20, 20)
 		row.downBtn:SetPoint("RIGHT", row.delBtn, "LEFT", -2, 0)
 		row.downBtn:SetText("v")
+		ns.AttachTooltip(row.downBtn, nil, L["QUEUE_STEP_DOWN_TIP"])
 		row.downBtn:SetScript("OnClick", function(self)
 			local idx = self:GetParent().queueIndex
 			if idx then
@@ -171,12 +182,14 @@ function ns:CreateQueueAndShoppingView(parent)
 		row.upBtn:SetSize(20, 20)
 		row.upBtn:SetPoint("RIGHT", row.downBtn, "LEFT", -2, 0)
 		row.upBtn:SetText("^")
+		ns.AttachTooltip(row.upBtn, nil, L["QUEUE_STEP_UP_TIP"])
 		row.upBtn:SetScript("OnClick", function(self)
 			local idx = self:GetParent().queueIndex
 			if idx then
 				ns:QueueMove(idx, -1)
 			end
 		end)
+		ns.AttachTooltip(row.delBtn, nil, L["QUEUE_STEP_DEL_TIP"])
 
 		row.rightText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 		row.rightText:SetPoint("RIGHT", row.upBtn, "LEFT", -6, 0)
@@ -221,8 +234,17 @@ function ns:CreateQueueAndShoppingView(parent)
 	processBtn:SetPoint("BOTTOMLEFT", 8, 5)
 	processBtn:RegisterForClicks("AnyUp")
 	processBtn:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:SetText(self:GetText() or L["QUEUE_PROCESS"], 1, 0.82, 0)
+		GameTooltip:AddLine(L["QUEUE_PROCESS_TIP"], 0.9, 0.9, 0.9, true)
+		GameTooltip:Show()
 		if self.pendingSkillLine and ns.AttachSecureProfProxy then
 			ns:AttachSecureProfProxy(self, self.pendingSkillLine)
+		end
+	end)
+	processBtn:SetScript("OnLeave", function(self)
+		if not (ns.IsSecureProfProxyOwner and ns:IsSecureProfProxyOwner(self)) then
+			GameTooltip_Hide()
 		end
 	end)
 	processBtn:SetScript("OnClick", function(self)
@@ -242,6 +264,7 @@ function ns:CreateQueueAndShoppingView(parent)
 	clearBtn:SetSize(80, 24)
 	clearBtn:SetPoint("LEFT", processBtn, "RIGHT", 6, 0)
 	clearBtn:SetText(L["QUEUE_CLEAR"])
+	ns.AttachTooltip(clearBtn, L["QUEUE_CLEAR"], L["QUEUE_CLEAR_TIP"])
 	clearBtn:SetScript("OnClick", function()
 		ns:QueueClear()
 	end)
@@ -264,6 +287,7 @@ function ns:CreateQueueAndShoppingView(parent)
 	searchAHBtn:SetSize(110, 24)
 	searchAHBtn:SetPoint("BOTTOMRIGHT", -8, 5)
 	searchAHBtn:SetText(L["BTN_SEARCH_AH"])
+	ns.AttachTooltip(searchAHBtn, L["BTN_SEARCH_AH"], L["SHOP_SEARCH_AH_TIP"])
 	searchAHBtn:SetScript("OnClick", function()
 		ns:SearchShoppingListOnAH()
 	end)
@@ -273,6 +297,7 @@ function ns:CreateQueueAndShoppingView(parent)
 	syncAtrBtn:SetSize(145, 24)
 	syncAtrBtn:SetPoint("RIGHT", searchAHBtn, "LEFT", -4, 0)
 	syncAtrBtn:SetText(L["BTN_SYNC_ATR"])
+	ns.AttachTooltip(syncAtrBtn, L["BTN_SYNC_ATR"], L["SHOP_SYNC_ATR_TIP"])
 	syncAtrBtn:SetScript("OnClick", function()
 		ns:SyncAuctionatorShoppingList(false)
 	end)
@@ -333,6 +358,9 @@ function ns:RenderQueueOrShoppingRows()
 
 	if f.activeMode == "queue" then
 		local queue = self:GetQueue()
+		if f.scrollBar then
+			f.scrollBar:Sync(#queue, VISIBLE_ROWS, f.offset)
+		end
 		f.emptyLabel:SetText(L["QUEUE_EMPTY"])
 		f.emptyLabel:SetShown(#queue == 0)
 
@@ -346,20 +374,23 @@ function ns:RenderQueueOrShoppingRows()
 
 			if step then
 				row:Show()
-				row.upBtn:Show()
-				row.downBtn:Show()
-				row.delBtn:Show()
-				row.rightText:ClearAllPoints()
-				row.rightText:SetPoint("TOPRIGHT", row.upBtn, "TOPLEFT", -6, 1)
-				row.timeText:ClearAllPoints()
-				row.timeText:SetPoint("BOTTOMRIGHT", row.upBtn, "BOTTOMLEFT", -6, -1)
-				row.timeText:Show()
-				row.title:ClearAllPoints()
-				row.title:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 6, -1)
-				row.title:SetPoint("RIGHT", row.rightText, "LEFT", -6, 0)
-				row.sub:ClearAllPoints()
-				row.sub:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 6, 1)
-				row.sub:SetPoint("RIGHT", row.timeText, "LEFT", -6, 0)
+				if row._layoutMode ~= "queue" then
+					row._layoutMode = "queue"
+					row.upBtn:Show()
+					row.downBtn:Show()
+					row.delBtn:Show()
+					row.rightText:ClearAllPoints()
+					row.rightText:SetPoint("TOPRIGHT", row.upBtn, "TOPLEFT", -6, 1)
+					row.timeText:ClearAllPoints()
+					row.timeText:SetPoint("BOTTOMRIGHT", row.upBtn, "BOTTOMLEFT", -6, -1)
+					row.timeText:Show()
+					row.title:ClearAllPoints()
+					row.title:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 6, -1)
+					row.title:SetPoint("RIGHT", row.rightText, "LEFT", -6, 0)
+					row.sub:ClearAllPoints()
+					row.sub:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 6, 1)
+					row.sub:SetPoint("RIGHT", row.timeText, "LEFT", -6, 0)
+				end
 
 				local name, icon, outItemID, _, _, hex = self:GetRecipeDisplay(step.recipeID)
 				row.itemID = outItemID
@@ -402,6 +433,9 @@ function ns:RenderQueueOrShoppingRows()
 		end
 	else
 		local list = f.shoppingCache or {}
+		if f.scrollBar then
+			f.scrollBar:Sync(#list, VISIBLE_ROWS, f.offset)
+		end
 		f.emptyLabel:SetText(f.shoppingBankOnly and L["SHOPPING_ONLY_BANK"] or L["SHOPPING_EMPTY"])
 		f.emptyLabel:SetShown(#list == 0)
 
@@ -414,19 +448,22 @@ function ns:RenderQueueOrShoppingRows()
 
 			if item then
 				row:Show()
-				row.upBtn:Hide()
-				row.downBtn:Hide()
-				row.delBtn:Hide()
-				row.timeText:SetText("")
-				row.timeText:Hide()
-				row.rightText:ClearAllPoints()
-				row.rightText:SetPoint("RIGHT", -8, 0)
-				row.title:ClearAllPoints()
-				row.title:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 6, -1)
-				row.title:SetPoint("RIGHT", row.rightText, "LEFT", -6, 0)
-				row.sub:ClearAllPoints()
-				row.sub:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 6, 1)
-				row.sub:SetPoint("RIGHT", row.rightText, "LEFT", -6, 0)
+				if row._layoutMode ~= "shopping" then
+					row._layoutMode = "shopping"
+					row.upBtn:Hide()
+					row.downBtn:Hide()
+					row.delBtn:Hide()
+					row.timeText:SetText("")
+					row.timeText:Hide()
+					row.rightText:ClearAllPoints()
+					row.rightText:SetPoint("RIGHT", -8, 0)
+					row.title:ClearAllPoints()
+					row.title:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 6, -1)
+					row.title:SetPoint("RIGHT", row.rightText, "LEFT", -6, 0)
+					row.sub:ClearAllPoints()
+					row.sub:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 6, 1)
+					row.sub:SetPoint("RIGHT", row.rightText, "LEFT", -6, 0)
+				end
 
 				-- Отображение реального предмета из клиента по его itemID
 				local name, icon, _, _, _, hex = self:GetItemDisplay(item.itemID)
@@ -599,6 +636,21 @@ function ns:RefreshQueueAndShoppingView()
 		if f.queueTotal then
 			f.queueTotal:Hide()
 		end
+		local leftMostBtn = (hasVendorMatches and f.buyVendorBtn)
+			or (hasBankMatches and not hasVendorMatches and f.withdrawBankBtn)
+			or (hasTrainerMatches and not hasVendorMatches and not hasBankMatches and f.learnTrainerBtn)
+			or (f.syncAtrBtn and f.syncAtrBtn:IsShown() and f.syncAtrBtn)
+			or (f.searchAHBtn and f.searchAHBtn:IsShown() and f.searchAHBtn)
+			or nil
+		f.shopTotal:ClearAllPoints()
+		f.shopTotal:SetPoint("BOTTOMLEFT", 10, 11)
+		if leftMostBtn then
+			f.shopTotal:SetPoint("RIGHT", leftMostBtn, "LEFT", -6, 0)
+		else
+			f.shopTotal:SetPoint("RIGHT", -10, 0)
+		end
+		f.shopTotal:SetJustifyH("LEFT")
+		f.shopTotal:SetWordWrap(false)
 		f.shopTotal:SetText(string.format(L["SHOPPING_TOTAL"], ns.FormatMoney(totalShopCost)))
 	end
 

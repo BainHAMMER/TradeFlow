@@ -70,16 +70,27 @@ function ns:CreateRouteView(parent)
 	end
 
 	-- Переключатель приоритета маршрута в правом верхнем углу (над «Затраты» / «Возврат»)
+	local ROUTE_PRIORITIES = { "speed", "profit", "self" }
 	local priorityBtn = CreateFrame("Button", nil, top, "UIPanelButtonTemplate")
 	priorityBtn:SetSize(148, 20)
 	priorityBtn:SetPoint("TOPRIGHT", -2, -1)
-	priorityBtn:SetScript("OnClick", function()
+	priorityBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	priorityBtn:SetScript("OnClick", function(_, button)
 		if ns.db and ns.db.options then
 			local cur = ns.db.options.routePriority or "speed"
-			ns.db.options.routePriority = (cur == "profit") and "speed" or "profit"
+			local step = (button == "RightButton") and -1 or 1
+			local nextPrio = ROUTE_PRIORITIES[1]
+			for i, p in ipairs(ROUTE_PRIORITIES) do
+				if p == cur then
+					nextPrio = ROUTE_PRIORITIES[((i - 1 + step) % #ROUTE_PRIORITIES) + 1]
+					break
+				end
+			end
+			ns.db.options.routePriority = nextPrio
 		end
 		ns:RefreshRouteView()
 	end)
+	ns.AttachTooltip(priorityBtn, function(self) return self:GetText() end, L["PLANNER_PRIORITY_TIP"])
 	f.priorityBtn = priorityBtn
 
 	-- Источники неизученных рецептов в две компактные строки слева (на уровне Затрат/Возврата)
@@ -88,32 +99,19 @@ function ns:CreateRouteView(parent)
 	sourcesLbl:SetText(L["PLANNER_SOURCES_LABEL"])
 
 	local function MakeCheck(label, optKey, fallbackHitW, tipText)
-		local cb = CreateFrame("CheckButton", nil, top, "UICheckButtonTemplate")
-		cb:SetSize(20, 20)
-		cb.text = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		cb.text:SetPoint("LEFT", cb, "RIGHT", 2, 0)
-		cb.text:SetText(label)
-		local w = math.ceil((cb.text.GetStringWidth and cb.text:GetStringWidth()) or 0)
-		if w < 20 then
-			w = fallbackHitW or 60
-		end
-		cb:SetHitRectInsets(0, -(w + 4), 0, 0)
-		cb:SetScript("OnClick", function(self)
-			if ns.db and ns.db.options then
-				ns.db.options[optKey] = self:GetChecked() and true or false
-			end
-			ns:RefreshRouteView()
-		end)
-		if tipText then
-			cb:SetScript("OnEnter", function(self)
-				GameTooltip:SetOwner(self, "ANCHOR_TOP")
-				GameTooltip:SetText(label, 1, 0.82, 0)
-				GameTooltip:AddLine(tipText, 1, 1, 1, true)
-				GameTooltip:Show()
-			end)
-			cb:SetScript("OnLeave", GameTooltip_Hide)
-		end
-		return cb
+		return ns.CreateCheckButton(top, {
+			label = label,
+			fallbackHitWidth = fallbackHitW or 60,
+			maxHitWidth = fallbackHitW and math.max(fallbackHitW, 140) or nil,
+			tooltipTitle = tipText and label or nil,
+			tooltipText = tipText,
+			onClick = function(self)
+				if ns.db and ns.db.options then
+					ns.db.options[optKey] = self:GetChecked() and true or false
+				end
+				ns:RefreshRouteView()
+			end,
+		})
 	end
 
 	f.cbTrainer = MakeCheck(L["PLANNER_INCLUDE_TRAINER"], "includeTrainerInRoute", 62, L["PLANNER_INCLUDE_TRAINER_TIP"])
@@ -135,6 +133,7 @@ function ns:CreateRouteView(parent)
 		end
 		ns:RefreshRouteView()
 	end)
+	ns.AttachTooltip(resetSkips, function(self) return self:GetText() end, L["PLANNER_RESET_SKIPS_TIP"])
 	f.resetSkipsBtn = resetSkips
 
 	-- Отдельные поля справа под приоритетом: 1) Затраты и 2) Расчётный возврат
@@ -160,25 +159,34 @@ function ns:CreateRouteView(parent)
 	local listBox = CreateFrame("Frame", nil, f, "BackdropTemplate")
 	listBox:SetPoint("TOPLEFT", 8, -72)
 	listBox:SetPoint("BOTTOMRIGHT", -8, 34)
-	listBox:SetBackdrop({
-		bgFile = "Interface\\Buttons\\WHITE8X8",
-		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-		tile = true, tileSize = 16, edgeSize = 10,
-		insets = { left = 2, right = 2, top = 2, bottom = 2 },
-	})
-	listBox:SetBackdropColor(0.05, 0.05, 0.05, 0.85)
-	listBox:SetBackdropBorderColor(0.42, 0.35, 0.22, 0.9)
+	ns.StylePanel(listBox, 0.05, 0.05, 0.05, 0.85, 0.42, 0.35, 0.22, 0.9)
 	listBox:EnableMouseWheel(true)
 
 	f.offset = 0
 	f.steps = {}
 	f.rows = {}
 
-	listBox:SetScript("OnMouseWheel", function(_, delta)
+	local function ScrollRouteByDelta(delta)
 		local maxOff = math.max(0, #f.steps - VISIBLE_ROWS)
 		f.offset = math.max(0, math.min(maxOff, f.offset - delta))
 		ns:RenderRouteRows()
+	end
+
+	listBox:SetScript("OnMouseWheel", function(_, delta)
+		ScrollRouteByDelta(delta)
 	end)
+
+	f.scrollBar = ns.CreateListScrollBar(listBox, {
+		onWheel = ScrollRouteByDelta,
+		onValueChanged = function(newOff)
+			local maxOff = math.max(0, #f.steps - VISIBLE_ROWS)
+			newOff = math.max(0, math.min(maxOff, newOff))
+			if newOff ~= f.offset then
+				f.offset = newOff
+				ns:RenderRouteRows()
+			end
+		end,
+	})
 
 	f.emptyLabel = listBox:CreateFontString(nil, "OVERLAY", "GameFontDisable")
 	f.emptyLabel:SetPoint("CENTER", 0, 0)
@@ -189,7 +197,7 @@ function ns:CreateRouteView(parent)
 		local row = CreateFrame("Button", nil, listBox)
 		row:SetHeight(ROW_H)
 		row:SetPoint("TOPLEFT", 4, -4 - (i - 1) * ROW_H)
-		row:SetPoint("TOPRIGHT", -6, -4 - (i - 1) * ROW_H)
+		row:SetPoint("TOPRIGHT", -16, -4 - (i - 1) * ROW_H)
 
 		row.bg = row:CreateTexture(nil, "BACKGROUND")
 		row.bg:SetAllPoints()
@@ -289,6 +297,7 @@ function ns:CreateRouteView(parent)
 	queueUntilBtn:SetSize(165, 24)
 	queueUntilBtn:SetPoint("BOTTOMLEFT", 8, 5)
 	queueUntilBtn:SetText(L["PLANNER_QUEUE_UNTIL_TRAIN"])
+	ns.AttachTooltip(queueUntilBtn, L["PLANNER_QUEUE_UNTIL_TRAIN"], L["PLANNER_QUEUE_TRAINER_TIP"])
 	queueUntilBtn:SetScript("OnClick", function()
 		for _, st in ipairs(f.steps) do
 			if st.kind ~= "craft" or st.needsLearn then
@@ -303,6 +312,7 @@ function ns:CreateRouteView(parent)
 	queueAllBtn:SetSize(175, 24)
 	queueAllBtn:SetPoint("BOTTOMRIGHT", -8, 5)
 	queueAllBtn:SetText(L["PLANNER_QUEUE_ALL"])
+	ns.AttachTooltip(queueAllBtn, L["PLANNER_QUEUE_ALL"], L["PLANNER_QUEUE_ALL_TIP"])
 	queueAllBtn:SetScript("OnClick", function()
 		for _, st in ipairs(f.steps) do
 			if st.kind == "craft" and st.recipeID then
@@ -322,6 +332,9 @@ function ns:RenderRouteRows()
 		return
 	end
 	local steps = f.steps or {}
+	if f.scrollBar then
+		f.scrollBar:Sync(#steps, VISIBLE_ROWS, f.offset)
+	end
 	f.emptyLabel:SetShown(#steps == 0)
 
 	for i = 1, VISIBLE_ROWS do
@@ -401,7 +414,10 @@ function ns:RefreshRouteView()
 	f.cbVendorScrolls:SetChecked(opts.includeVendorRecipesInRoute ~= false)
 	f.cbOtherRecipes:SetChecked(opts.includeOtherRecipesInRoute == true)
 	local prio = opts.routePriority or "speed"
-	f.priorityBtn:SetText(prio == "profit" and L["PLANNER_PRIORITY_PROFIT"] or L["PLANNER_PRIORITY_SPEED"])
+	local prioLabel = (prio == "profit" and L["PLANNER_PRIORITY_PROFIT"])
+		or (prio == "self" and L["PLANNER_PRIORITY_SELF"])
+		or L["PLANNER_PRIORITY_SPEED"]
+	f.priorityBtn:SetText(prioLabel)
 
 	local skipCount = 0
 	local skipParts = {}

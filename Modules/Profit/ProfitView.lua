@@ -43,10 +43,15 @@ local function GetShortProfName(skillLine)
 	return (Utf8Prefix(name, 10):gsub("%s+$", ""))
 end
 
-local function CycleValue(list, cur)
+local function CycleValue(list, cur, step)
+	local n = #list
+	if n == 0 then
+		return cur
+	end
+	step = step or 1
 	for i, v in ipairs(list) do
 		if v == cur then
-			return list[(i % #list) + 1]
+			return list[((i - 1 + step) % n) + 1]
 		end
 	end
 	return list[1]
@@ -163,73 +168,67 @@ function ProfitMod:CreateView(parent)
 	local channelBtn = CreateFrame("Button", nil, top, "UIPanelButtonTemplate")
 	channelBtn:SetSize(160, 20)
 	channelBtn:SetPoint("TOPLEFT", 0, -2)
-	channelBtn:SetScript("OnClick", function()
+	channelBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	channelBtn:SetScript("OnClick", function(_, button)
 		if ns.db and ns.db.options then
-			ns.db.options.profitChannel = CycleValue(CHANNELS, ns.db.options.profitChannel or "all")
+			ns.db.options.profitChannel = CycleValue(CHANNELS, ns.db.options.profitChannel or "all", button == "RightButton" and -1 or 1)
 		end
 		f.offset = 0
 		ProfitMod:OnRefresh()
 	end)
 	f.channelBtn = channelBtn
+	ns.AttachTooltip(channelBtn, function(self) return self:GetText() end, L["PROFIT_CHANNEL_TIP"])
 
 	local sortBtn = CreateFrame("Button", nil, top, "UIPanelButtonTemplate")
 	sortBtn:SetSize(116, 20)
 	sortBtn:SetPoint("LEFT", channelBtn, "RIGHT", 4, 0)
-	sortBtn:SetScript("OnClick", function()
+	sortBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	sortBtn:SetScript("OnClick", function(_, button)
 		if ns.db and ns.db.options then
-			ns.db.options.profitSort = CycleValue(SORTS, ns.db.options.profitSort or "profit")
+			ns.db.options.profitSort = CycleValue(SORTS, ns.db.options.profitSort or "profit", button == "RightButton" and -1 or 1)
 		end
 		f.offset = 0
 		ProfitMod:OnRefresh()
 	end)
 	f.sortBtn = sortBtn
+	ns.AttachTooltip(sortBtn, function(self) return self:GetText() end, L["PROFIT_SORT_TIP"])
 
 	local function MakeCheck(label, optKey, xAnchor, relativeTo, widthHit, tipText)
-		local cb = CreateFrame("CheckButton", nil, top, "UICheckButtonTemplate")
-		cb:SetSize(20, 20)
+		local cb = ns.CreateCheckButton(top, {
+			label = label,
+			textGap = 1,
+			maxHitWidth = (widthHit and widthHit > 0) and widthHit or nil,
+			tooltipTitle = tipText and label or nil,
+			tooltipText = tipText,
+			onClick = function(self)
+				if ns.db and ns.db.options then
+					ns.db.options[optKey] = self:GetChecked() and true or false
+				end
+				f.offset = 0
+				ProfitMod:OnRefresh()
+			end,
+		})
 		cb:SetPoint("LEFT", relativeTo, "RIGHT", xAnchor, 0)
-		cb.text = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		cb.text:SetPoint("LEFT", cb, "RIGHT", 1, 0)
-		cb.text:SetText(label)
-		local w = math.ceil((cb.text.GetStringWidth and cb.text:GetStringWidth()) or 0)
-		if w < 20 then
-			w = (widthHit and widthHit > 0) and widthHit or 60
-		end
-		cb:SetHitRectInsets(0, -(w + 4), 0, 0)
-		cb:SetScript("OnClick", function(self)
-			if ns.db and ns.db.options then
-				ns.db.options[optKey] = self:GetChecked() and true or false
-			end
-			f.offset = 0
-			ProfitMod:OnRefresh()
-		end)
-		if tipText then
-			cb:SetScript("OnEnter", function(self)
-				GameTooltip:SetOwner(self, "ANCHOR_TOP")
-				GameTooltip:SetText(label, 1, 0.82, 0)
-				GameTooltip:AddLine(tipText, 1, 1, 1, true)
-				GameTooltip:Show()
-			end)
-			cb:SetScript("OnLeave", GameTooltip_Hide)
-		end
 		return cb
 	end
 
-	f.cbOwned = MakeCheck(L["PROFIT_ONLY_OWNED"], "profitOnlyOwned", 6, sortBtn, 78)
+	f.cbOwned = MakeCheck(L["PROFIT_ONLY_OWNED"], "profitOnlyOwned", 6, sortBtn, 78, L["PROFIT_ONLY_OWNED_TIP"])
 
 	local profBtn = CreateFrame("Button", nil, top, "UIPanelButtonTemplate")
 	profBtn:SetSize(160, 20)
 	profBtn:SetPoint("TOPLEFT", 0, -25)
-	profBtn:SetScript("OnClick", function()
+	profBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	profBtn:SetScript("OnClick", function(_, button)
 		if ns.db and ns.db.options then
 			local filters = ProfitMod:GetFilters()
 			local list = GetAvailableProfFilters(filters.includeAlts)
-			ns.db.options.profitProfFilter = CycleValue(list, filters.profFilter)
+			ns.db.options.profitProfFilter = CycleValue(list, filters.profFilter, button == "RightButton" and -1 or 1)
 		end
 		f.offset = 0
 		ProfitMod:OnRefresh()
 	end)
 	f.profBtn = profBtn
+	ns.AttachTooltip(profBtn, function(self) return self:GetText() end, L["PROFIT_PROF_TIP"])
 
 	local freshBtn = CreateFrame("Button", nil, top, "UIPanelButtonTemplate")
 	freshBtn:SetSize(116, 20)
@@ -243,6 +242,7 @@ function ProfitMod:CreateView(parent)
 		ProfitMod:OnRefresh()
 	end)
 	f.freshBtn = freshBtn
+	ns.AttachTooltip(freshBtn, function(self) return self:GetText() end, L["PROFIT_FRESH_TIP"])
 
 	local countText = top:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	countText:SetPoint("TOPRIGHT", -2, -28)
@@ -269,6 +269,7 @@ function ProfitMod:CreateView(parent)
 	importShopBtn:SetSize(116, 20)
 	importShopBtn:SetPoint("TOPLEFT", 0, 0)
 	importShopBtn:SetText(L["SNIPE_IMPORT_SHOP"])
+	ns.AttachTooltip(importShopBtn, L["SNIPE_IMPORT_SHOP"], L["SNIPE_IMPORT_SHOP_TIP"])
 	importShopBtn:SetScript("OnClick", function()
 		if ns.ImportShoppingToSnipe then
 			ns:ImportShoppingToSnipe()
@@ -315,6 +316,7 @@ function ProfitMod:CreateView(parent)
 	clearSnipeBtn:SetSize(72, 20)
 	clearSnipeBtn:SetPoint("LEFT", repriceBtn, "RIGHT", 4, 0)
 	clearSnipeBtn:SetText(L["QUEUE_CLEAR"])
+	ns.AttachTooltip(clearSnipeBtn, L["QUEUE_CLEAR"], L["SNIPE_CLEAR_TIP"])
 	clearSnipeBtn:SetScript("OnClick", function()
 		if ns.ClearSnipeTargets then
 			ns:ClearSnipeTargets()
@@ -343,41 +345,16 @@ function ProfitMod:CreateView(parent)
 	snipeSettingsBtn:SetScript("OnLeave", GameTooltip_Hide)
 	f.snipeSettingsBtn = snipeSettingsBtn
 
-	local cbAutoScan = CreateFrame("CheckButton", nil, sniperTop, "UICheckButtonTemplate")
-	cbAutoScan:SetSize(20, 20)
-	cbAutoScan:SetPoint("TOPLEFT", 0, -24)
-	cbAutoScan.text = cbAutoScan:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	cbAutoScan.text:SetPoint("LEFT", cbAutoScan, "RIGHT", 2, 0)
-	cbAutoScan.text:SetText(L["SNIPE_AUTOSCAN_CB"])
-	cbAutoScan:SetHitRectInsets(0, -math.max(60, math.ceil((cbAutoScan.text:GetStringWidth() or 80) + 4)), 0, 0)
-	cbAutoScan:SetScript("OnClick", function(self)
-		local on = self:GetChecked() and true or false
-		if ns.SetSnipeAutoScanEnabled then
-			ns:SetSnipeAutoScanEnabled(on)
-		elseif ns.db and ns.db.options then
-			ns.db.options.snipeAutoScan = on
-		end
-	end)
-	cbAutoScan:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_TOP")
-		GameTooltip:SetText(L["SNIPE_AUTOSCAN_CB"], 1, 0.82, 0)
-		local iv = ns.GetSnipeAutoScanInterval and ns:GetSnipeAutoScanInterval() or 5
-		GameTooltip:AddLine(string.format(L["SNIPE_AUTOSCAN_TIP"], iv), 0.85, 0.85, 0.85, true)
-		GameTooltip:Show()
-	end)
-	cbAutoScan:SetScript("OnLeave", GameTooltip_Hide)
-	f.cbAutoScan = cbAutoScan
-
 	local snipeAddBox = CreateFrame("EditBox", nil, sniperTop, "InputBoxTemplate")
-	snipeAddBox:SetSize(184, 20)
-	snipeAddBox:SetPoint("TOPLEFT", 112, -24)
+	snipeAddBox:SetSize(270, 20)
+	snipeAddBox:SetPoint("TOPLEFT", 6, -24)
 	snipeAddBox:SetAutoFocus(false)
 	snipeAddBox.placeholder = snipeAddBox:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 	snipeAddBox.placeholder:SetPoint("LEFT", 4, 0)
 	snipeAddBox.placeholder:SetText(L["SNIPE_ADD_PLACEHOLDER"])
 
 	local snipePriceBox = CreateFrame("EditBox", nil, sniperTop, "InputBoxTemplate")
-	snipePriceBox:SetSize(92, 20)
+	snipePriceBox:SetSize(112, 20)
 	snipePriceBox:SetPoint("LEFT", snipeAddBox, "RIGHT", 8, 0)
 	snipePriceBox:SetAutoFocus(false)
 	snipePriceBox.placeholder = snipePriceBox:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -566,6 +543,7 @@ function ProfitMod:CreateView(parent)
 		f.offset = 0
 		ProfitMod:OnRefresh()
 	end)
+	ns.AttachTooltip(periodBtn, function(self) return self:GetText() end, L["PROFIT_LOG_PERIOD_TIP"])
 	f.periodBtn = periodBtn
 
 	local logSummaryText = logTop:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -662,20 +640,29 @@ function ProfitMod:CreateView(parent)
 	listBox:SetPoint("TOPLEFT", 8, -78)
 	listBox:SetPoint("BOTTOMRIGHT", -8, 6)
 	f.listBox = listBox
-	listBox:SetBackdrop({
-		bgFile = "Interface\\Buttons\\WHITE8X8",
-		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-		tile = true, tileSize = 16, edgeSize = 10,
-		insets = { left = 2, right = 2, top = 2, bottom = 2 },
-	})
-	listBox:SetBackdropColor(0.04, 0.04, 0.04, 0.85)
-	listBox:SetBackdropBorderColor(0.38, 0.30, 0.16, 0.75)
+	ns.StylePanel(listBox, 0.04, 0.04, 0.04, 0.85, 0.38, 0.30, 0.16, 0.75)
 	listBox:EnableMouseWheel(true)
-	listBox:SetScript("OnMouseWheel", function(_, delta)
+	local function ScrollProfitByDelta(delta)
 		local maxOff = math.max(0, #f.entries - GetVisibleRows(f))
 		f.offset = math.max(0, math.min(maxOff, f.offset - delta * 2))
 		ProfitMod:RenderRows()
+	end
+
+	listBox:SetScript("OnMouseWheel", function(_, delta)
+		ScrollProfitByDelta(delta)
 	end)
+
+	f.scrollBar = ns.CreateListScrollBar(listBox, {
+		onWheel = ScrollProfitByDelta,
+		onValueChanged = function(newOff)
+			local maxOff = math.max(0, #f.entries - GetVisibleRows(f))
+			newOff = math.max(0, math.min(maxOff, newOff))
+			if newOff ~= f.offset then
+				f.offset = newOff
+				ProfitMod:RenderRows()
+			end
+		end,
+	})
 
 	local emptyLabel = listBox:CreateFontString(nil, "OVERLAY", "GameFontDisable")
 	emptyLabel:SetPoint("CENTER", 0, 0)
@@ -688,8 +675,8 @@ function ProfitMod:CreateView(parent)
 		local row = CreateFrame("Button", nil, listBox)
 		row:SetHeight(ROW_H)
 		row:SetPoint("TOPLEFT", 4, -4 - (i - 1) * ROW_H)
-		row:SetPoint("TOPRIGHT", -4, -4 - (i - 1) * ROW_H)
-		row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+		row:SetPoint("TOPRIGHT", -16, -4 - (i - 1) * ROW_H)
+		row:RegisterForClicks("LeftButtonUp", "RightButtonUp", "MiddleButtonUp")
 
 		row.hl = row:CreateTexture(nil, "HIGHLIGHT")
 		row.hl:SetAllPoints()
@@ -820,6 +807,7 @@ function ProfitMod:CreateView(parent)
 		row.findBtn:SetSize(32, 20)
 		row.findBtn:SetPoint("RIGHT", row.delBtn, "LEFT", -2, 0)
 		row.findBtn:SetText(L["SNIPE_FIND_SHORT"])
+		ns.AttachTooltip(row.findBtn, L["SNIPE_FIND_SHORT"], L["SNIPE_FIND_TIP"])
 		row.findBtn:SetScript("OnClick", function()
 			local e = row.entryData
 			if e and e.itemID and ns.SearchSnipeTargetsOnAH then
@@ -921,6 +909,13 @@ function ProfitMod:CreateView(parent)
 			if not e then
 				return
 			end
+			if button == "MiddleButton" then
+				local chartItem = (f.subMode == "sniper" and e.itemID) or e.outItemID or e.itemID
+				if chartItem and chartItem > 0 and ns.ShowPriceChartForItem then
+					ns:ShowPriceChartForItem(chartItem, e.craftCost)
+				end
+				return
+			end
 			if f.subMode == "sniper" then
 				if ns:HandleItemClick(e.itemID) then
 					return
@@ -972,7 +967,10 @@ function ProfitMod:CreateView(parent)
 				return
 			end
 			if f.subMode == "sniper" and e.itemID and ns.ShowItemTooltip then
-				ns:ShowItemTooltip(self, e.itemID)
+				ns:ShowItemTooltip(self, e.itemID, function(tt)
+					tt:AddLine(" ")
+					tt:AddLine(L["HINT_SNIPE_CLICKS"], 0.65, 0.90, 0.65, true)
+				end)
 				return
 			end
 			if e.recipeID and ns.ShowRecipeTooltip then
@@ -1018,6 +1016,9 @@ function ProfitMod:CreateView(parent)
 						end
 						GameTooltip:AddLine(string.format(L["PROFIT_ALT_TOOLTIP"], e.ownerName), 0.4, 0.8, 1)
 					end
+					if f.subMode == "profit" then
+						GameTooltip:AddLine(L["HINT_PROFIT_CLICKS"], 0.65, 0.90, 0.65, true)
+					end
 					GameTooltip:Show()
 				end
 			elseif e.itemID and ns.ShowItemTooltip then
@@ -1046,6 +1047,9 @@ function ProfitMod:RenderRows()
 	f.emptyLabel:SetShown(#list == 0)
 
 	local visRows = GetVisibleRows(f)
+	if f.scrollBar then
+		f.scrollBar:Sync(#list, visRows, f.offset)
+	end
 	for i = 1, VISIBLE_ROWS do
 		local row = f.rows[i]
 		local e = (i <= visRows) and list[i + f.offset] or nil
@@ -1348,9 +1352,6 @@ function ProfitMod:OnRefresh()
 		end
 		if f.snipePriceBox and f.snipePriceBox.placeholder then
 			f.snipePriceBox.placeholder:SetText(string.format(L["SNIPE_PRICE_PLACEHOLDER"], discPct))
-		end
-		if f.cbAutoScan then
-			f.cbAutoScan:SetChecked(ns.db and ns.db.options and ns.db.options.snipeAutoScan == true)
 		end
 		for _, t in ipairs(targets) do
 			if ns.EvaluateSnipeItem then

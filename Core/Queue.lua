@@ -465,16 +465,36 @@ function ns:QueueAddRecipe(recipeID, count, autoSubcrafts, silent, craftPlan)
 
 			local planChoice = craftPlan and craftPlan[reagent.itemID]
 			if autoSubcrafts and planChoice ~= false and deficit > 0 and not self:IsVendorItem(reagent.itemID) then
-				local prodRecipeID = (type(planChoice) == "number" and self:IsRecipeLearned(planChoice))
-					and planChoice
-					or self:FindBestProducerRecipe(reagent.itemID, visiting, allowUnlearned, queueSet, rSkillLine, rReqSkill)
+				local prodRecipeID, prodUnitCraft
+				if type(planChoice) == "number" and self:IsRecipeLearned(planChoice) then
+					prodRecipeID = planChoice
+				else
+					prodRecipeID, prodUnitCraft = self:FindBestProducerRecipe(reagent.itemID, visiting, allowUnlearned, queueSet, rSkillLine, rReqSkill)
+				end
 				if prodRecipeID then
 					local prodRec = self:GetRecipeRecord(prodRecipeID)
 					if prodRec and (prodRec.numMade or 1) > 0 then
 						local subCrafts = math.ceil(deficit / prodRec.numMade)
-						Expand(prodRecipeID, subCrafts, true)
-						-- Вычитаем потреблённый дефицит из только что произведённой партии полуфабриката
-						simHave[reagent.itemID] = math.max(0, simHave[reagent.itemID] - deficit)
+						-- Если крафт полуфабриката дороже готового на АХ (напр., Тонкая кожа из 3 Обрывков),
+						-- ставим подкрафт только на количество, которое реально можно скрафтить из уже имеющегося сырья
+						local ahP = (planChoice == nil) and self.GetAuctionPrice and self:GetAuctionPrice(reagent.itemID) or nil
+						if ahP and ahP > 0 and prodUnitCraft and prodUnitCraft > ahP then
+							local canFromHave = math.huge
+							for _, pr in ipairs(prodRec.reagents or {}) do
+								if pr.itemID and (pr.quantity or 0) > 0 and not self:IsVendorItem(pr.itemID) then
+									canFromHave = math.min(canFromHave, math.floor(math.max(0, simHave[pr.itemID]) / pr.quantity))
+								end
+							end
+							if canFromHave == math.huge then
+								canFromHave = 0
+							end
+							subCrafts = math.min(subCrafts, canFromHave)
+						end
+						if subCrafts > 0 then
+							Expand(prodRecipeID, subCrafts, true)
+							-- Вычитаем потреблённый дефицит из только что произведённой партии полуфабриката
+							simHave[reagent.itemID] = math.max(0, simHave[reagent.itemID] - math.min(deficit, subCrafts * prodRec.numMade))
+						end
 					end
 				end
 			end
@@ -608,10 +628,27 @@ end
 
 -- Расчёт списка покупок (Shopping List) для всей очереди:
 -- Учитывает промежуточные выходы более ранних шагов очереди!
+local shoppingListCache = nil
+
 function ns:GetShoppingList()
 	local queue = self:GetQueue()
 	if #queue == 0 then
+		shoppingListCache = nil
 		return {}, 0
+	end
+
+	local invRev = self.invRev or 0
+	local queueRev = self.queueRev or 0
+	local priceRev = (self.GetPriceRevision and self:GetPriceRevision()) or 0
+	local pendRev = self.snipePendingRev or 0
+	if shoppingListCache
+		and shoppingListCache.invRev == invRev
+		and shoppingListCache.queueRev == queueRev
+		and shoppingListCache.priceRev == priceRev
+		and shoppingListCache.pendRev == pendRev
+		and shoppingListCache.qLen == #queue
+	then
+		return shoppingListCache.list, shoppingListCache.totalCost
 	end
 
 	local virtualPool = {}
@@ -694,6 +731,15 @@ function ns:GetShoppingList()
 		return a.itemID < b.itemID
 	end)
 
+	shoppingListCache = {
+		invRev = invRev,
+		queueRev = queueRev,
+		priceRev = priceRev,
+		pendRev = pendRev,
+		qLen = #queue,
+		list = list,
+		totalCost = totalCost,
+	}
 	return list, totalCost
 end
 
