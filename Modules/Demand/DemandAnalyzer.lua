@@ -6,7 +6,7 @@ local L = ns.L
 -- для избранных и отслеживаемых рецептов (горячие позиции vs висящие лоты)
 -------------------------------------------------------------------------------
 local MAX_DEMAND_ITEMS = 200
-local MIN_WINDOW_SEC = 60
+local MIN_WINDOW_SEC = 30
 local MAX_WINDOW_SEC = 2400
 local AUTO_SCAN_INTERVAL = 180
 local BATCH_CHUNK_SIZE = 100
@@ -272,9 +272,19 @@ local function RecordBrowseObservation(itemID, curQty, curPrice, now)
 
 	if st.lastTs and st.lastTs > 0 and st.lastQty ~= nil then
 		local dt = now - st.lastTs
-		if dt >= MIN_WINDOW_SEC and dt <= MAX_WINDOW_SEC then
+		if dt < MIN_WINDOW_SEC then
+			-- Не сбрасываем базовый таймер при частых ручных кликах; просто обновляем отображаемый остаток
+			st.liveQty = curQty
+			if curPrice then
+				st.lastPrice = curPrice
+			end
+			st.lastUpdated = now
+			return
+		end
+		if dt <= MAX_WINDOW_SEC then
 			local delta = curQty - st.lastQty
 			st.scans = (st.scans or 0) + 1
+			st.samples = (st.samples or 1) + 1
 			st.elapsedSec = (st.elapsedSec or 0) + dt
 			if delta < 0 then
 				local rawDrop = -delta
@@ -292,10 +302,16 @@ local function RecordBrowseObservation(itemID, curQty, curPrice, now)
 					st.undercuts = (st.undercuts or 0) + 1
 				end
 			end
+		else
+			-- Прошло больше 40 мин: снимаем новую базовую точку
+			st.samples = (st.samples or 0) + 1
 		end
+	else
+		st.samples = (st.samples or 0) + 1
 	end
 
 	st.lastQty = curQty
+	st.liveQty = curQty
 	if curPrice then
 		st.lastPrice = curPrice
 	end
@@ -331,6 +347,7 @@ function ns:GetDemandInfo(itemID)
 	end
 
 	local scans = st.scans or 0
+	local samples = st.samples or ((st.lastTs and 1 or 0) + scans)
 	local elapsedSec = st.elapsedSec or 0
 	local unitsOut = st.unitsOut or 0
 	local ownSold = st.ownSoldUnits or 0
@@ -339,7 +356,7 @@ function ns:GetDemandInfo(itemID)
 	local rate = (unitsOut + ownSold * 1.5) / hours
 
 	local tier, rank, label, shortTag, hex
-	if scans < 2 and ownSold == 0 then
+	if scans < 1 and ownSold == 0 then
 		tier, rank = "none", 0
 		label = L["DEMAND_TIER_NONE"]
 		shortTag = ""
@@ -374,11 +391,12 @@ function ns:GetDemandInfo(itemID)
 		colorHex = hex,
 		ratePerHour = rate,
 		scans = scans,
+		samples = samples,
 		elapsedSec = elapsedSec,
 		unitsOut = unitsOut,
 		ownSoldUnits = ownSold,
 		undercuts = undercuts,
-		lastQty = st.lastQty,
+		lastQty = (st.liveQty ~= nil) and st.liveQty or st.lastQty,
 		lastPrice = st.lastPrice,
 		lastTs = st.lastTs,
 	}

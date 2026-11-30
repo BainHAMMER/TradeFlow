@@ -987,8 +987,8 @@ function ProfitMod:CreateView(parent)
 			end
 			if button == "MiddleButton" then
 				local chartItem = ((f.subMode == "sniper" or f.subMode == "demand") and e.itemID) or e.outItemID or e.itemID
-				if chartItem and chartItem > 0 and ns.ShowPriceChartForItem then
-					ns:ShowPriceChartForItem(chartItem, e.craftCost)
+				if chartItem and chartItem > 0 and ns.TogglePriceChart then
+					ns:TogglePriceChart(chartItem, e.craftCost, self)
 				end
 				return
 			end
@@ -1168,7 +1168,7 @@ function ProfitMod:RenderRows()
 				row.title:SetText(string.format("%s%s%s|r", favPrefix, hex or "|cffffffff", name))
 				local d = e.demand or {}
 				local qtyStr = (d.lastQty ~= nil) and tostring(d.lastQty) or "-"
-				local subStr = string.format(L["DEMAND_ROW_SUB"], qtyStr, d.scans or 0, d.undercuts or 0)
+				local subStr = string.format(L["DEMAND_ROW_SUB"], qtyStr, d.samples or d.scans or 0, d.undercuts or 0)
 				if (d.ownSoldUnits or 0) > 0 then
 					subStr = subStr .. " | " .. string.format(L["DEMAND_OWN_SOLD"], d.ownSoldUnits)
 				end
