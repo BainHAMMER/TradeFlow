@@ -338,6 +338,7 @@ local function RecordBrowseObservation(itemID, curQty, curPrice, now)
 			st.samples = (st.samples or 1) + 1
 			st.elapsedSec = (st.elapsedSec or 0) + dt
 			if delta < 0 then
+				st.dropScans = (st.dropScans or 0) + 1
 				local rawDrop = -delta
 				local counted = rawDrop
 				local clamped = false
@@ -416,8 +417,27 @@ function ns:GetDemandInfo(itemID)
 	local unitsOut = st.unitsOut or 0
 	local ownSold = st.ownSoldUnits or 0
 	local undercuts = st.undercuts or 0
+	local curQty = (st.liveQty ~= nil) and st.liveQty or st.lastQty
 	local hours = math.max(0.25, elapsedSec / 3600)
 	local rate = (unitsOut + ownSold * 1.5) / hours
+
+	local dropScans = st.dropScans
+	if dropScans == nil then
+		dropScans = 0
+		if type(st.history) == "table" then
+			for _, h in ipairs(st.history) do
+				if type(h) == "table" and h.kind == "drop" then
+					dropScans = dropScans + 1
+				end
+			end
+		elseif scans > 0 and elapsedSec > 0 then
+			local activeSec = math.max(0, elapsedSec - (st.stagnantSec or 0))
+			dropScans = math.floor((activeSec / elapsedSec) * scans + 0.5)
+		end
+	end
+	local dropRatio = (scans > 0) and (dropScans / scans) or 0
+	local effectiveDropRatio = (scans < 4) and math.max(dropRatio, (unitsOut > 0) and 0.25 or 0) or dropRatio
+	local turnover = rate / math.max(5, tonumber(curQty) or 0)
 
 	local tier, rank, label, shortTag, hex
 	if scans < 1 and ownSold == 0 then
@@ -425,17 +445,28 @@ function ns:GetDemandInfo(itemID)
 		label = L["DEMAND_TIER_NONE"]
 		shortTag = ""
 		hex = "|cff888888"
-	elseif rate >= 4 or ownSold >= 5 then
+	elseif (unitsOut == 0 and ownSold == 0)
+		or (scans >= 5 and ownSold == 0 and dropRatio < 0.12 and turnover < 0.04)
+	then
+		tier, rank = "cold", 1
+		label = L["DEMAND_TIER_COLD"]
+		shortTag = L["DEMAND_TAG_COLD"]
+		hex = "|cffff6666"
+	elseif ownSold >= 5
+		or (rate >= 4 and effectiveDropRatio >= 0.25 and (turnover >= 0.08 or (rate >= 50 and effectiveDropRatio >= 0.35)))
+	then
 		tier, rank = "hot", 4
 		label = L["DEMAND_TIER_HOT"]
 		shortTag = L["DEMAND_TAG_HOT"]
 		hex = "|cff40ff40"
-	elseif rate >= 1 then
+	elseif ownSold >= 2
+		or (rate >= 1.5 and effectiveDropRatio >= 0.18 and (turnover >= 0.04 or rate >= 25))
+	then
 		tier, rank = "warm", 3
 		label = L["DEMAND_TIER_WARM"]
 		shortTag = L["DEMAND_TAG_WARM"]
 		hex = "|cffffd100"
-	elseif rate >= 0.2 then
+	elseif rate >= 0.2 or ownSold >= 1 then
 		tier, rank = "slow", 2
 		label = L["DEMAND_TIER_SLOW"]
 		shortTag = L["DEMAND_TAG_SLOW"]
