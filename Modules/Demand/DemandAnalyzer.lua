@@ -30,8 +30,13 @@ local lastDemandScanAt = 0
 -- список результатов браузера, что и наш SearchForItemKeys. Пока они идут, автоскан ждёт,
 -- а замер, во время которого пришёл чужой поиск, отбрасывается целиком.
 local FOREIGN_SEARCH_QUIET_SEC = 30
+local INFLIGHT_EXTERNAL_BROWSE_SEC = 3.0
+local MAX_THROTTLE_RETRIES = 12
 local sendingOwnQuery = false
 local lastForeignSearchAt = -FOREIGN_SEARCH_QUIET_SEC
+local lastExternalBrowseSentAt = -10
+local ahOpenedAt = -10
+local lastForeignWasFavorites = false
 
 local function IsDemandEnabled()
 	return ns.IsModuleEnabled and ns:IsModuleEnabled("demand")
@@ -41,26 +46,36 @@ local function BumpDemandRev()
 	ns.demandRev = (ns.demandRev or 0) + 1
 end
 
-local function OnForeignAuctionSearch(replacesBrowseResults)
+local function OnForeignAuctionSearch(replacesBrowseResults, isFavorites)
 	if sendingOwnQuery then
 		return
 	end
-	lastForeignSearchAt = GetTime and GetTime() or 0
-	if replacesBrowseResults and activeDemandBatch then
-		activeDemandBatch.foreign = true
+	local now = GetTime and GetTime() or 0
+	local isOwnSnipe = ns.IsSnipeBatchActive and ns:IsSnipeBatchActive()
+	local isOpenFav = isFavorites and ((now - ahOpenedAt) < 0.5)
+	if not isOwnSnipe and not isOpenFav then
+		lastForeignSearchAt = now
+		lastForeignWasFavorites = isFavorites and true or false
+	end
+	if replacesBrowseResults then
+		lastExternalBrowseSentAt = now
+		if activeDemandBatch then
+			activeDemandBatch.foreign = true
+		end
 	end
 end
 
 if hooksecurefunc and C_AuctionHouse then
 	for _, fn in ipairs({ "SendBrowseQuery", "SearchForItemKeys", "SearchForFavorites", "RequestMoreBrowseResults" }) do
 		if C_AuctionHouse[fn] then
-			hooksecurefunc(C_AuctionHouse, fn, function() OnForeignAuctionSearch(true) end)
+			local isFav = (fn == "SearchForFavorites")
+			hooksecurefunc(C_AuctionHouse, fn, function() OnForeignAuctionSearch(true, isFav) end)
 		end
 	end
 	-- Поиск лотов одного предмета список браузера не трогает, но значит, что игрок сейчас покупает
 	for _, fn in ipairs({ "SendSearchQuery", "SendSellSearchQuery" }) do
 		if C_AuctionHouse[fn] then
-			hooksecurefunc(C_AuctionHouse, fn, function() OnForeignAuctionSearch(false) end)
+			hooksecurefunc(C_AuctionHouse, fn, function() OnForeignAuctionSearch(false, false) end)
 		end
 	end
 end
@@ -481,11 +496,8 @@ local function RecordBrowseObservation(itemID, curQty, curPrice, now)
 	if st.lastTs and st.lastTs > 0 and st.lastQty ~= nil then
 		local dt = now - st.lastTs
 		if dt < MIN_WINDOW_SEC then
-			-- Не сбрасываем базовый таймер при частых ручных кликах; просто обновляем отображаемый остаток
+			-- Не сбрасываем базовый таймер и базовую цену при частых ручных кликах; обновляем только отображаемый остаток
 			st.liveQty = curQty
-			if curPrice then
-				st.lastPrice = curPrice
-			end
 			st.lastUpdated = now
 			return
 		end
@@ -497,6 +509,10 @@ local function RecordBrowseObservation(itemID, curQty, curPrice, now)
 			st.scans = (st.scans or 0) + 1
 			st.samples = (st.samples or 1) + 1
 			st.elapsedSec = (st.elapsedSec or 0) + dt
+			local undercut = (curQty > 0 and curPrice and st.lastPrice and curPrice < st.lastPrice) or false
+			if undercut then
+				st.undercuts = (st.undercuts or 0) + 1
+			end
 			if delta < 0 then
 				st.dropScans = (st.dropScans or 0) + 1
 				local rawDrop = -delta
@@ -510,14 +526,9 @@ local function RecordBrowseObservation(itemID, curQty, curPrice, now)
 					clamped = true
 				end
 				st.unitsOut = (st.unitsOut or 0) + counted
-				histEntry = { ts = now, dt = dt, qty = curQty, price = curPrice, delta = delta, counted = counted, clamped = clamped or nil, kind = "drop" }
+				histEntry = { ts = now, dt = dt, qty = curQty, price = curPrice, delta = delta, counted = counted, clamped = clamped or nil, undercut = undercut or nil, kind = "drop" }
 			elseif curQty > 0 then
 				st.stagnantSec = (st.stagnantSec or 0) + dt
-				local undercut = false
-				if curPrice and st.lastPrice and curPrice < st.lastPrice then
-					st.undercuts = (st.undercuts or 0) + 1
-					undercut = true
-				end
 				histEntry = { ts = now, dt = dt, qty = curQty, price = curPrice, delta = delta, undercut = undercut or nil, kind = "flat" }
 			else
 				histEntry = { ts = now, dt = dt, qty = curQty, price = curPrice, delta = delta, kind = "empty" }
@@ -687,43 +698,90 @@ local function FinishDemandBatch(aborted)
 	end
 end
 
-local function SendNextDemandChunk()
+local SendNextDemandChunk
+
+local function ScheduleThrottleRetry(b, fn)
+	b.throttleRetries = (b.throttleRetries or 0) + 1
+	if b.throttleRetries > MAX_THROTTLE_RETRIES or not (C_Timer and C_Timer.After) then
+		FinishDemandBatch(true)
+		return
+	end
+	local tok = b.token
+	local idx = b.chunkIdx
+	C_Timer.After(0.35, function()
+		if activeDemandBatch and activeDemandBatch.token == tok and activeDemandBatch.chunkIdx == idx then
+			fn()
+		end
+	end)
+end
+
+local function IsBrowseChannelReady()
+	local now = GetTime and GetTime() or 0
+	if (now - lastExternalBrowseSentAt) < INFLIGHT_EXTERNAL_BROWSE_SEC then
+		return false
+	end
+	if C_AuctionHouse and C_AuctionHouse.IsThrottledMessageSystemReady and not C_AuctionHouse.IsThrottledMessageSystemReady() then
+		return false
+	end
+	return true
+end
+
+SendNextDemandChunk = function()
 	local b = activeDemandBatch
 	if not b then
+		return
+	end
+	if b.foreign then
+		FinishDemandBatch(true)
 		return
 	end
 	if not (ns.IsAuctionHouseOpen and ns.IsAuctionHouseOpen()) or not (C_AuctionHouse and C_AuctionHouse.SearchForItemKeys) then
 		FinishDemandBatch(true)
 		return
 	end
-	b.chunkIdx = b.chunkIdx + 1
-	local chunk = b.chunks[b.chunkIdx]
-	if not chunk then
+	local nextChunk = b.chunks[b.chunkIdx + 1]
+	if not nextChunk then
 		FinishDemandBatch(false)
 		return
 	end
+	b.awaitingResults = false
+	if not IsBrowseChannelReady() then
+		ScheduleThrottleRetry(b, SendNextDemandChunk)
+		return
+	end
+	b.throttleRetries = 0
+	b.chunkIdx = b.chunkIdx + 1
 	local keys = {}
-	for _, id in ipairs(chunk) do
+	local chunkSet = {}
+	for _, id in ipairs(nextChunk) do
+		chunkSet[id] = true
 		if C_AuctionHouse.MakeItemKey then
 			keys[#keys + 1] = C_AuctionHouse.MakeItemKey(id)
 		else
 			keys[#keys + 1] = { itemID = id }
 		end
 	end
+	b.chunkSet = chunkSet
+	b.awaitingResults = true
 	if not CallOwnAuctionQuery(C_AuctionHouse.SearchForItemKeys, keys, {}) then
 		FinishDemandBatch(true)
 	end
 end
 
-local function AbsorbBrowseResults(results)
+local function AbsorbBrowseResults(results, isFullSnapshot)
 	local b = activeDemandBatch
-	if not b or type(results) ~= "table" then
+	if not b or not b.chunkSet or type(results) ~= "table" then
 		return
+	end
+	if isFullSnapshot then
+		for id in pairs(b.chunkSet) do
+			b.results[id] = nil
+		end
 	end
 	for _, r in ipairs(results) do
 		local id = r and r.itemKey and r.itemKey.itemID
-		if id and not b.expected[id] then
-			-- SearchForItemKeys возвращает только запрошенные предметы: это выдача чужого поиска
+		if id and not b.chunkSet[id] then
+			-- SearchForItemKeys возвращает только предметы текущего чанка: это выдача чужого поиска
 			b.foreign = true
 		elseif id then
 			local prev = b.results[id]
@@ -753,8 +811,14 @@ local function ContinueDemandBatch()
 		return
 	end
 	if C_AuctionHouse and C_AuctionHouse.HasFullBrowseResults and not C_AuctionHouse.HasFullBrowseResults() and C_AuctionHouse.RequestMoreBrowseResults then
+		if C_AuctionHouse.IsThrottledMessageSystemReady and not C_AuctionHouse.IsThrottledMessageSystemReady() then
+			ScheduleThrottleRetry(b, ContinueDemandBatch)
+			return
+		end
+		b.throttleRetries = 0
 		CallOwnAuctionQuery(C_AuctionHouse.RequestMoreBrowseResults)
 	else
+		b.awaitingResults = false
 		SendNextDemandChunk()
 	end
 end
@@ -840,21 +904,32 @@ end
 
 evFrame:SetScript("OnEvent", function(_, event, arg1)
 	if event == "AUCTION_HOUSE_SHOW" then
+		local now = GetTime and GetTime() or 0
+		ahOpenedAt = now
+		if lastForeignWasFavorites and (now - lastForeignSearchAt) < 0.5 then
+			lastForeignSearchAt = -FOREIGN_SEARCH_QUIET_SEC
+			lastForeignWasFavorites = false
+		end
 		if ns:IsDemandAutoScanEnabled() then
 			ScheduleInitialDemandScanOnAhOpen()
 		end
 	elseif event == "AUCTION_HOUSE_CLOSED" then
+		lastExternalBrowseSentAt = -10
 		CancelAutoScanTimer()
 		if activeDemandBatch then
 			FinishDemandBatch(true)
 		end
-	elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" and activeDemandBatch then
-		if C_AuctionHouse and C_AuctionHouse.GetBrowseResults then
-			AbsorbBrowseResults(C_AuctionHouse.GetBrowseResults())
+	elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
+		if activeDemandBatch and activeDemandBatch.awaitingResults then
+			if C_AuctionHouse and C_AuctionHouse.GetBrowseResults then
+				AbsorbBrowseResults(C_AuctionHouse.GetBrowseResults(), true)
+			end
+			ContinueDemandBatch()
+		else
+			lastExternalBrowseSentAt = -10
 		end
-		ContinueDemandBatch()
-	elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and activeDemandBatch and type(arg1) == "table" then
-		AbsorbBrowseResults(arg1)
+	elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and activeDemandBatch and activeDemandBatch.awaitingResults and type(arg1) == "table" then
+		AbsorbBrowseResults(arg1, false)
 		ContinueDemandBatch()
 	end
 end)

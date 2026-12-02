@@ -291,6 +291,10 @@ ScheduleNextSnipeAutoScan = function(delayOverride)
 		if activeSnipeBatch then
 			return
 		end
+		if ns.IsDemandScanActive and ns:IsDemandScanActive() then
+			ScheduleNextSnipeAutoScan(2.0)
+			return
+		end
 		if pendingBuy then
 			ScheduleNextSnipeAutoScan(2.0)
 			return
