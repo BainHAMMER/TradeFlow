@@ -218,11 +218,113 @@ function ns.Utf8Lower(str)
 	return (str:lower():gsub("\208[\129\144-\175]", UTF8_CYR_LOWER))
 end
 
--- Общие проверки API и слотов торговца
+-- Общие проверки API, нейтрального АХ и слотов торговца
 function ns.IsAuctionHouseOpen()
 	return (AuctionHouseFrame and AuctionHouseFrame:IsShown())
 		or (AuctionFrame and AuctionFrame:IsShown())
 end
+
+local NEUTRAL_AH_MAP_IDS = {
+	[1434] = true, [50] = true, [210] = true, -- Тернистая долина / Пиратская Бухта
+	[1446] = true, [71] = true,               -- Танарис / Прибамбасск
+	[1452] = true, [83] = true,               -- Зимние Ключи / Круговзор
+}
+
+local function DetectNeutralAuctioneer()
+	if GetAuctionHouseDepositRate then
+		local ok, rate = pcall(GetAuctionHouseDepositRate)
+		if ok and type(rate) == "number" and rate > 0 then
+			return rate > 10
+		end
+	end
+	if UnitExists and UnitExists("npc") and UnitFactionGroup then
+		local npcFaction = UnitFactionGroup("npc")
+		local playerFaction = UnitFactionGroup("player")
+		if npcFaction and playerFaction then
+			return npcFaction ~= playerFaction
+		end
+		if npcFaction == nil and C_Map and C_Map.GetBestMapForUnit then
+			local mapID = C_Map.GetBestMapForUnit("player")
+			if mapID and NEUTRAL_AH_MAP_IDS[mapID] then
+				return true
+			end
+			if mapID and C_Map.GetMapInfo then
+				local info = C_Map.GetMapInfo(mapID)
+				if info and info.parentMapID and NEUTRAL_AH_MAP_IDS[info.parentMapID] then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+ns._tempNeutralMarket = { ahStock = {}, isTempNeutral = true }
+
+function ns.IsNeutralAuctionOpen()
+	return ns.IsAuctionHouseOpen() and ns._neutralAhOpen == true
+end
+
+function ns:IsNeutralSeparateDBEnabled()
+	return self.db and self.db.options and self.db.options.neutralSeparateDB == true
+end
+
+function ns:IsNeutralMarketActive()
+	return self:IsNeutralSeparateDBEnabled() and (ns.IsNeutralAuctionOpen() or self._neutralMarketSession == true)
+end
+
+function ns:GetActiveAuctionCut()
+	return self:IsNeutralMarketActive() and 0.15 or 0.05
+end
+
+function ns:GetMarketDB()
+	if not self.realmDB then
+		return nil
+	end
+	if self:IsNeutralMarketActive() then
+		self.realmDB.neutral = self.realmDB.neutral or { ahStock = {} }
+		return self.realmDB.neutral
+	end
+	if ns.IsNeutralAuctionOpen() then
+		return ns._tempNeutralMarket
+	end
+	return self.realmDB
+end
+
+local neutralAhFrame = CreateFrame("Frame")
+pcall(neutralAhFrame.RegisterEvent, neutralAhFrame, "AUCTION_HOUSE_SHOW")
+pcall(neutralAhFrame.RegisterEvent, neutralAhFrame, "AUCTION_HOUSE_CLOSED")
+neutralAhFrame:SetScript("OnEvent", function(_, event)
+	if event == "AUCTION_HOUSE_SHOW" then
+		local prevMarket = ns:GetMarketDB()
+		wipe(ns._tempNeutralMarket.ahStock)
+		ns._neutralAhOpen = DetectNeutralAuctioneer()
+		ns._neutralMarketSession = ns._neutralAhOpen and ns:IsNeutralSeparateDBEnabled()
+		if ns:GetMarketDB() ~= prevMarket then
+			if ns.BumpDemandRev then
+				ns:BumpDemandRev()
+			end
+			if ns.EvaluateAllSnipes then
+				ns:EvaluateAllSnipes(true)
+			end
+			if ns.InvalidatePrices then
+				ns:InvalidatePrices()
+			end
+		end
+	elseif event == "AUCTION_HOUSE_CLOSED" then
+		local hadTemp = ns._neutralAhOpen and not ns:IsNeutralSeparateDBEnabled()
+		ns._neutralAhOpen = false
+		wipe(ns._tempNeutralMarket.ahStock)
+		if hadTemp then
+			if ns.EvaluateAllSnipes then
+				ns:EvaluateAllSnipes(true)
+			end
+			if ns.InvalidatePrices then
+				ns:InvalidatePrices()
+			end
+		end
+	end
+end)
 
 function ns.HasAuctionator()
 	return Auctionator and Auctionator.API and Auctionator.API.v1
@@ -2231,6 +2333,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
 			snipeAutoReprice = true,
 			snipeDiscountPct = 20,
 			snipeLimitByQueue = false,
+			neutralSeparateDB = false,
 			uiScale = 1.0,
 			leftCollapsed = false,
 			windowMinimized = false,

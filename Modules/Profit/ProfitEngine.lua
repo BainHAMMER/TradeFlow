@@ -31,7 +31,8 @@ local function EvalRecipeForChannel(rec, craftCost, alts, channel)
 	if ahVal == 0 and rec and rec.outputItemID and rec.outputItemID > 0 then
 		local ahUnit = ns:GetAuctionPrice(rec.outputItemID)
 		if ahUnit and ahUnit > 0 then
-			ahVal = math.floor(ahUnit * (rec.numMade or 1) * (1 - AUCTION_CUT) + 0.5)
+			local cut = ns.GetActiveAuctionCut and ns:GetActiveAuctionCut() or AUCTION_CUT
+			ahVal = math.floor(ahUnit * (rec.numMade or 1) * (1 - cut) + 0.5)
 		end
 	end
 
@@ -354,6 +355,7 @@ function ns:BuildProfitList(opts)
 		includeVendor and "1" or "0",
 		includeOther and "1" or "0",
 		tostring(playerFaction or ""),
+		(self.IsNeutralMarketActive and self:IsNeutralMarketActive()) and "N" or "F",
 		-- Данные спроса влияют на список только через «Только горячие» и сортировку по спросу
 		(onlyHot or sortBy == "demand") and tostring(self.demandRev or 0) or "",
 	}, "|")
@@ -463,7 +465,8 @@ function ns:BuildProfitList(opts)
 					if ahVal == 0 and outItemID and outItemID > 0 then
 						local ahUnit = self:GetAuctionPrice(outItemID)
 						if ahUnit and ahUnit > 0 then
-							ahVal = math.floor(ahUnit * (rec.numMade or 1) * (1 - AUCTION_CUT) + 0.5)
+							local cut = self.GetActiveAuctionCut and self:GetActiveAuctionCut() or AUCTION_CUT
+							ahVal = math.floor(ahUnit * (rec.numMade or 1) * (1 - cut) + 0.5)
 						end
 					end
 					if ahVal > altOut then

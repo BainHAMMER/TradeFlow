@@ -161,6 +161,8 @@ local function ScanOwnedAuctionsPending()
 		return
 	end
 	local soldStatus = (Enum and Enum.AuctionStatus and Enum.AuctionStatus.Sold) or 1
+	local isNeutral = ns.IsNeutralAuctionOpen and ns.IsNeutralAuctionOpen()
+	local keepRatio = isNeutral and 0.85 or 0.95
 	local activeGross, activeNet, activeCount = 0, 0, 0
 	local ahSoldGross, ahSoldNet, ahSoldCount = 0, 0, 0
 	local n = C_AuctionHouse.GetNumOwnedAuctions() or 0
@@ -174,26 +176,31 @@ local function ScanOwnedAuctionsPending()
 				-- Для проданных лотов (status == Sold) buyoutAmount в GetOwnedAuctionInfo уже равен полной сумме лота,
 				-- а не цене за 1 шт. (в отличие от активных commodity-лотов).
 				local gross = amt
-				local net = math.floor(gross * 0.95 + 0.5)
+				local net = math.floor(gross * keepRatio + 0.5)
 				ahSoldGross = ahSoldGross + gross
 				ahSoldNet = ahSoldNet + net
 				ahSoldCount = ahSoldCount + 1
 			else
 				local gross = amt * qty
-				local net = math.floor(gross * 0.95 + 0.5)
+				local net = math.floor(gross * keepRatio + 0.5)
 				activeGross = activeGross + gross
 				activeNet = activeNet + net
 				activeCount = activeCount + 1
 			end
 		end
 	end
-	entry.activeGross = activeGross
-	entry.activeNet = activeNet
-	entry.activeCount = activeCount
-	entry.ahSoldGross = ahSoldGross
-	entry.ahSoldNet = ahSoldNet
-	entry.ahSoldCount = ahSoldCount
-	entry.ahTs = time and time() or 0
+	local dst = entry
+	if isNeutral then
+		entry.neutral = entry.neutral or {}
+		dst = entry.neutral
+	end
+	dst.activeGross = activeGross
+	dst.activeNet = activeNet
+	dst.activeCount = activeCount
+	dst.ahSoldGross = ahSoldGross
+	dst.ahSoldNet = ahSoldNet
+	dst.ahSoldCount = ahSoldCount
+	dst.ahTs = time and time() or 0
 	RefreshProfitLogUI()
 end
 
@@ -229,6 +236,22 @@ function ns:GetPendingAhGoldSummary()
 				and not (mailTs > ahTs and (mailTs - ahTs) >= 3600)
 			local sAhNet = ahTransitStillValid and math.max(0, tonumber(e.ahSoldNet) or 0) or 0
 			local sAhCnt = ahTransitStillValid and math.max(0, tonumber(e.ahSoldCount) or 0) or 0
+			if type(e.neutral) == "table" then
+				local ne = e.neutral
+				local nAhTs = tonumber(ne.ahTs) or 0
+				if now == 0 or nAhTs == 0 or (now - nAhTs) < 172800 then
+					aGross = aGross + math.max(0, tonumber(ne.activeGross) or 0)
+					aNet = aNet + math.max(0, tonumber(ne.activeNet) or 0)
+					aCnt = aCnt + math.max(0, tonumber(ne.activeCount) or 0)
+				end
+				local nTransitValid = (nAhTs > 0)
+					and (now == 0 or (now - nAhTs) < 4200)
+					and not (mailTs > nAhTs and (mailTs - nAhTs) >= 3600)
+				if nTransitValid then
+					sAhNet = sAhNet + math.max(0, tonumber(ne.ahSoldNet) or 0)
+					sAhCnt = sAhCnt + math.max(0, tonumber(ne.ahSoldCount) or 0)
+				end
+			end
 			local charSoldNet = mNet + sAhNet
 			local charSoldCnt = mCnt + sAhCnt
 

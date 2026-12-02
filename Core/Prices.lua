@@ -324,7 +324,8 @@ function ns:GetItemDisenchantInfo(itemID)
 	if not pricedAny then
 		return nil, yields, reqSkill
 	end
-	local expectedNet = math.floor(expectedGross * (1 - AUCTION_CUT) + 0.5)
+	local cut = self.GetActiveAuctionCut and self:GetActiveAuctionCut() or AUCTION_CUT
+	local expectedNet = math.floor(expectedGross * (1 - cut) + 0.5)
 	return expectedNet, yields, reqSkill
 end
 
@@ -376,7 +377,7 @@ function ns:GetItemSellPrice(itemID)
 	end
 	local sell = select(11, C_Item.GetItemInfo(itemID))
 	if type(sell) == "number" and sell >= 0 then
-		if self.db then
+		if sell > 0 and self.db then
 			self.db.sellPrices = self.db.sellPrices or {}
 			self.db.sellPrices[itemID] = sell
 		end
@@ -388,9 +389,19 @@ function ns:GetItemSellPrice(itemID)
 	return (self.db and self.db.sellPrices and self.db.sellPrices[itemID]) or 0
 end
 
--- Возвращает: copper, source ("auctionator" | "tsm"), ageDays
+-- Возвращает: copper, source ("auctionator" | "tsm" | "neutral"), ageDays
 function ns:GetAuctionPrice(itemID)
 	if not itemID or itemID <= 0 then
+		return nil, nil, nil
+	end
+	if self.IsNeutralMarketActive and self:IsNeutralMarketActive() then
+		local mdb = self.GetMarketDB and self:GetMarketDB()
+		local s = mdb and mdb.ahStock and mdb.ahStock[itemID]
+		if s and type(s.price) == "number" and s.price > 0 then
+			local now = time and time() or 0
+			local age = (now > 0 and s.ts and s.ts > 0) and math.max(0, math.floor((now - s.ts) / 86400)) or 0
+			return s.price, "neutral", age
+		end
 		return nil, nil, nil
 	end
 	local api = Auctionator and Auctionator.API and Auctionator.API.v1
@@ -576,7 +587,8 @@ function ns:GetRecipeEconomy(recipeID)
 		if not vendorOnly then
 			local ahUnit = self:GetAuctionPrice(rec.outputItemID)
 			if ahUnit and ahUnit > 0 then
-				alts.ah = math.floor(ahUnit * numMade * (1 - AUCTION_CUT) + 0.5)
+				local cut = self.GetActiveAuctionCut and self:GetActiveAuctionCut() or AUCTION_CUT
+				alts.ah = math.floor(ahUnit * numMade * (1 - cut) + 0.5)
 			end
 		end
 		local deNet = self:GetItemDisenchantInfo(rec.outputItemID)
@@ -635,23 +647,53 @@ local function IsTrackedAhItem(itemID)
 		return false
 	end
 	local map = EnsureTrackedAhItems()
-	if map[itemID] then
+	if map[itemID] or (ns.ItemProducedBy and ns.ItemProducedBy[itemID]) then
 		return true
 	end
 	local snipes = ns.GetSnipeTargets and ns:GetSnipeTargets()
 	return snipes ~= nil and snipes[itemID] ~= nil
 end
 
-local function PruneAuctionStock()
-	local stock = ns.realmDB and ns.realmDB.ahStock
-	if not stock then
+local function PruneStockTable(stock, now)
+	if type(stock) ~= "table" then
 		return
 	end
-	local now = time and time() or 0
 	for itemID, entry in pairs(stock) do
 		local stale = now > 0 and entry and entry.ts and (now - entry.ts) > AH_STOCK_MAX_AGE
 		if stale or not IsTrackedAhItem(itemID) then
 			stock[itemID] = nil
+		elseif type(entry) == "table" then
+			if entry.isAggregate then
+				entry.tiers = nil
+				if entry.qty == entry.total then
+					entry.qty = nil
+				end
+			else
+				entry.isAggregate = nil
+			end
+		end
+	end
+end
+
+local function PruneAuctionStock()
+	local now = time and time() or 0
+	if ns.db and type(ns.db.realms) == "table" then
+		for _, rDB in pairs(ns.db.realms) do
+			if type(rDB) == "table" then
+				PruneStockTable(rDB.ahStock, now)
+				if type(rDB.neutral) == "table" then
+					PruneStockTable(rDB.neutral.ahStock, now)
+				end
+			end
+		end
+	elseif ns.realmDB then
+		PruneStockTable(ns.realmDB.ahStock, now)
+	end
+	if ns.db and type(ns.db.sellPrices) == "table" then
+		for id, price in pairs(ns.db.sellPrices) do
+			if not price or price <= 0 then
+				ns.db.sellPrices[id] = nil
+			end
 		end
 	end
 end
@@ -716,7 +758,8 @@ local function GetCurrentTimeSlot()
 end
 
 local function RecordPriceTimeSlot(itemID, minPrice, now)
-	if not (ns.realmDB and itemID and itemID > 0 and minPrice and minPrice > 0) then
+	local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+	if not (mdb and not mdb.isTempNeutral and itemID and itemID > 0 and minPrice and minPrice > 0) then
 		return
 	end
 	local isCraftedOut = ns.ItemProducedBy and ns.ItemProducedBy[itemID]
@@ -732,8 +775,8 @@ local function RecordPriceTimeSlot(itemID, minPrice, now)
 	end
 	lastTimeSlotSampleAt[dedupKey] = tNow
 
-	ns.realmDB.priceTimeSlots = ns.realmDB.priceTimeSlots or {}
-	local db = ns.realmDB.priceTimeSlots
+	mdb.priceTimeSlots = mdb.priceTimeSlots or {}
+	local db = mdb.priceTimeSlots
 	local entry = db[itemID]
 	if not entry then
 		-- Ограничиваем размер таблицы, чтобы не раздувать SavedVariables
@@ -799,7 +842,7 @@ function ns:GetItemPriceHistory(itemID, maxDays)
 	end
 	local day0 = (Auctionator and Auctionator.Constants and tonumber(Auctionator.Constants.SCAN_DAY_0))
 		or AUCTIONATOR_DAY_0_FALLBACK
-	local rec = GetAuctionatorRawRecord(itemID)
+	local rec = (not (self.IsNeutralMarketActive and self:IsNeutralMarketActive())) and GetAuctionatorRawRecord(itemID) or nil
 	local byDay = {}
 	if type(rec) == "table" and type(rec.h) == "table" then
 		for rawDay, rawHigh in pairs(rec.h) do
@@ -962,7 +1005,8 @@ function ns:GetItemPriceAnalysis(itemID, craftCost)
 	end
 
 	-- Лучший слот времени суток из 4-слотовой статистики TradeFlow
-	local slotEntry = self.realmDB and self.realmDB.priceTimeSlots and self.realmDB.priceTimeSlots[itemID]
+	local mdb = self.GetMarketDB and self:GetMarketDB() or self.realmDB
+	local slotEntry = mdb and mdb.priceTimeSlots and mdb.priceTimeSlots[itemID]
 	local slotCount, slotSum = 0, 0
 	local bestSlot, bestSlotAvg, worstSlot, worstSlotAvg = nil, nil, nil, nil
 	if type(slotEntry) == "table" then
@@ -1010,24 +1054,33 @@ function ns:GetItemPriceAnalysis(itemID, craftCost)
 end
 
 local function RecordAuctionStock(itemID, minPrice, qtyAtMin, totalQty, tiers, isAggregate)
-	if not (ns.realmDB and itemID and itemID > 0 and minPrice and minPrice > 0) then
+	local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+	if not (mdb and itemID and itemID > 0 and minPrice and minPrice > 0) then
 		return
 	end
 	if not IsTrackedAhItem(itemID) then
 		return
 	end
-	ns.realmDB.ahStock = ns.realmDB.ahStock or {}
-	local slot = ns.realmDB.ahStock[itemID]
+	mdb.ahStock = mdb.ahStock or {}
+	local slot = mdb.ahStock[itemID]
 	if not slot then
 		slot = {}
-		ns.realmDB.ahStock[itemID] = slot
+		mdb.ahStock[itemID] = slot
 	end
 	local now = time and time() or 0
+	local tot = totalQty or qtyAtMin or 0
+	local qMin = qtyAtMin or tot
 	slot.price = minPrice
-	slot.qty = qtyAtMin or totalQty or 0
-	slot.total = totalQty or qtyAtMin or 0
-	slot.tiers = tiers
-	slot.isAggregate = isAggregate and true or false
+	slot.total = tot
+	if isAggregate then
+		slot.isAggregate = true
+		slot.tiers = nil
+		slot.qty = (qMin ~= tot) and qMin or nil
+	else
+		slot.isAggregate = nil
+		slot.tiers = tiers
+		slot.qty = qMin
+	end
 	slot.ts = now
 	RecordPriceTimeSlot(itemID, minPrice, now)
 	local snipes = ns.GetSnipeTargets and ns:GetSnipeTargets()
@@ -1037,14 +1090,16 @@ local function RecordAuctionStock(itemID, minPrice, qtyAtMin, totalQty, tiers, i
 end
 
 function ns:GetAuctionSeenQty(itemID, expectedPrice)
-	local stock = self.realmDB and self.realmDB.ahStock and self.realmDB.ahStock[itemID]
+	local mdb = self.GetMarketDB and self:GetMarketDB() or self.realmDB
+	local stock = mdb and mdb.ahStock and mdb.ahStock[itemID]
 	if not stock then
 		return nil, nil, false
 	end
+	local tot = stock.total or stock.qty or 0
 	if expectedPrice and stock.price and math.abs(stock.price - expectedPrice) <= math.max(1, expectedPrice * 0.02) then
-		return stock.qty, stock.total, true
+		return stock.qty or tot, tot, true
 	end
-	return stock.total, stock.total, false
+	return tot, tot, false
 end
 
 -- Расчёт стоимости покупки needQty единиц с аукциона с учётом уже выкупленных в маршруте boughtOffset единиц и ценовых уровней
@@ -1054,7 +1109,8 @@ function ns:EvalAuctionBuyCost(itemID, boughtOffset, needQty, fallbackPrice)
 		return 0, 0
 	end
 	local fb = fallbackPrice or 0
-	local stock = self.realmDB and self.realmDB.ahStock and self.realmDB.ahStock[itemID]
+	local mdb = self.GetMarketDB and self:GetMarketDB() or self.realmDB
+	local stock = mdb and mdb.ahStock and mdb.ahStock[itemID]
 	if not stock then
 		return n * fb, 0
 	end
@@ -1128,10 +1184,12 @@ local function ProcessBrowseResults(results)
 			end
 		end
 	end
+	local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+	local activeStock = mdb and mdb.ahStock
 	local updatedAny = false
 	for itemID, agg in pairs(byItem) do
 		local inSnipeBatch = snipeBatchSet and snipeBatchSet[itemID] == true
-		local prev = ns.realmDB and ns.realmDB.ahStock and ns.realmDB.ahStock[itemID]
+		local prev = activeStock and activeStock[itemID]
 		local keepTiers = prev and not prev.isAggregate and prev.tiers and #prev.tiers >= 1 and (now - (prev.ts or 0)) <= 60
 		if inSnipeBatch then
 			-- В явном батч-скане снайпера обновляем сразу, обходя 5с троттлинг;
@@ -1186,7 +1244,8 @@ priceFrame:SetScript("OnEvent", function(_, event, arg1)
 						if minP and total > 0 then
 							-- Сводный скан Auctionator (ProcessScan) часто отдаёт 1 запись со всем остатком по minPrice
 							local isAgg = (#tiers <= 1)
-							local prev = ns.realmDB and ns.realmDB.ahStock and ns.realmDB.ahStock[itemID]
+							local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+							local prev = mdb and mdb.ahStock and mdb.ahStock[itemID]
 							local keepDetailed = isAgg and prev and not prev.isAggregate and prev.tiers and #prev.tiers >= 1 and (now - (prev.ts or 0)) <= 120
 							if not keepDetailed then
 								RecordAuctionStock(itemID, minP, qtyMin, total, tiers, isAgg)
@@ -1215,13 +1274,16 @@ priceFrame:SetScript("OnEvent", function(_, event, arg1)
 				RecordAuctionStock(itemID, minP, qtyMin, total, tiers, false)
 				SchedulePriceInvalidation()
 			end
-		elseif itemID and ns.realmDB and ns.realmDB.ahStock and ns.realmDB.ahStock[itemID] then
-			ns.realmDB.ahStock[itemID] = nil
-			local snipes = ns.GetSnipeTargets and ns:GetSnipeTargets()
-			if snipes and snipes[itemID] and ns.NotifyModules then
-				ns:NotifyModules("OnAuctionStockUpdated", itemID)
+		elseif itemID then
+			local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+			if mdb and mdb.ahStock and mdb.ahStock[itemID] then
+				mdb.ahStock[itemID] = nil
+				local snipes = ns.GetSnipeTargets and ns:GetSnipeTargets()
+				if snipes and snipes[itemID] and ns.NotifyModules then
+					ns:NotifyModules("OnAuctionStockUpdated", itemID)
+				end
+				SchedulePriceInvalidation()
 			end
-			SchedulePriceInvalidation()
 		end
 	elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" and C_AuctionHouse and C_AuctionHouse.GetBrowseResults then
 		ProcessBrowseResults(C_AuctionHouse.GetBrowseResults())

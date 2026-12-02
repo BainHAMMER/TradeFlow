@@ -46,6 +46,15 @@ local function BumpDemandRev()
 	ns.demandRev = (ns.demandRev or 0) + 1
 end
 
+function ns:BumpDemandRev()
+	BumpDemandRev()
+end
+
+local function IsNeutralBlocked()
+	return (ns.IsNeutralAuctionOpen and ns.IsNeutralAuctionOpen()) == true
+		and not (ns.IsNeutralSeparateDBEnabled and ns:IsNeutralSeparateDBEnabled())
+end
+
 local function OnForeignAuctionSearch(replacesBrowseResults, isFavorites)
 	if sendingOwnQuery then
 		return
@@ -103,12 +112,13 @@ local function IsAuctionHouseBusy()
 end
 
 local function EnsureDemandDB()
-	if not ns.realmDB then
+	local mdb = (ns.IsNeutralMarketActive and ns:IsNeutralMarketActive() and ns.GetMarketDB and ns:GetMarketDB()) or ns.realmDB
+	if not mdb then
 		return {}, {}
 	end
-	ns.realmDB.demandStats = ns.realmDB.demandStats or {}
-	ns.realmDB.demandWatch = ns.realmDB.demandWatch or {}
-	return ns.realmDB.demandStats, ns.realmDB.demandWatch
+	mdb.demandStats = mdb.demandStats or {}
+	mdb.demandWatch = mdb.demandWatch or {}
+	return mdb.demandStats, mdb.demandWatch
 end
 
 local function IsItemPinned(itemID, watch)
@@ -182,7 +192,7 @@ end
 
 local function ScheduleNextDemandAutoScan(delayOverride)
 	CancelAutoScanTimer()
-	if not ns:IsDemandAutoScanEnabled() or not (ns.IsAuctionHouseOpen and ns.IsAuctionHouseOpen()) then
+	if not ns:IsDemandAutoScanEnabled() or not (ns.IsAuctionHouseOpen and ns.IsAuctionHouseOpen()) or IsNeutralBlocked() then
 		return
 	end
 	if not (C_Timer and C_Timer.NewTimer) then
@@ -195,7 +205,7 @@ local function ScheduleNextDemandAutoScan(delayOverride)
 			return
 		end
 		autoScanTimer = nil
-		if not ns:IsDemandAutoScanEnabled() or not (ns.IsAuctionHouseOpen and ns.IsAuctionHouseOpen()) then
+		if not ns:IsDemandAutoScanEnabled() or not (ns.IsAuctionHouseOpen and ns.IsAuctionHouseOpen()) or IsNeutralBlocked() then
 			return
 		end
 		if IsOnAuctionSellTab() or IsAuctionHouseBusy() or (ns.IsSnipeBatchActive and ns:IsSnipeBatchActive()) or (InCombatLockdown and InCombatLockdown()) then
@@ -413,15 +423,16 @@ function ns:ImportTopProfitToDemand(limit)
 end
 
 function ns:ClearDemandStats(clearManual)
-	if self.realmDB then
-		self.realmDB.demandStats = {}
+	local mdb = (self.IsNeutralMarketActive and self:IsNeutralMarketActive() and self.GetMarketDB and self:GetMarketDB()) or self.realmDB
+	if mdb then
+		mdb.demandStats = {}
 		if clearManual then
-			self.realmDB.demandWatch = {}
-		elseif type(self.realmDB.demandWatch) == "table" then
+			mdb.demandWatch = {}
+		elseif type(mdb.demandWatch) == "table" then
 			-- Удаляем только флаги скрытия авто-предметов (false), сохраняя все ручные позиции (table)
-			for k, v in pairs(self.realmDB.demandWatch) do
+			for k, v in pairs(mdb.demandWatch) do
 				if v == false then
-					self.realmDB.demandWatch[k] = nil
+					mdb.demandWatch[k] = nil
 				end
 			end
 		end
@@ -833,6 +844,12 @@ function ns:RunDemandScan(silent)
 	if not (self.IsAuctionHouseOpen and self.IsAuctionHouseOpen()) then
 		if not silent and self.Print then
 			self:Print(L["DEMAND_NEED_AH"])
+		end
+		return false
+	end
+	if IsNeutralBlocked() then
+		if not silent and self.Print then
+			self:Print(L["DEMAND_NEUTRAL_SKIP"])
 		end
 		return false
 	end

@@ -2525,6 +2525,7 @@ function ns:ToggleSettingsFrame()
 			{ key = "tooltipExtraInfo",    label = L["OPT_TOOLTIP_EXTRA"],     tip = L["OPT_TOOLTIP_EXTRA_TIP"],  defaultTrue = false, invalidatePrices = false },
 			{ key = "groupByCategory",     label = L["GROUP_BY_CATEGORY"],     tip = L["OPT_GROUP_CAT_TIP"],      defaultTrue = false, invalidatePrices = false },
 			{ key = "checkAuctionStock",   label = L["OPT_AH_STOCK"],          tip = L["OPT_AH_STOCK_TIP"],       defaultTrue = false, invalidatePrices = false },
+			{ key = "neutralSeparateDB",   label = L["OPT_NEUTRAL_DB"],        tip = L["OPT_NEUTRAL_DB_TIP"],     defaultTrue = false, invalidatePrices = true },
 		}
 		for _, mSpec in ipairs((self.GetModuleSettingsSpecs and self:GetModuleSettingsSpecs()) or {}) do
 			opts[#opts + 1] = mSpec
@@ -2551,7 +2552,15 @@ function ns:ToggleSettingsFrame()
 						ns:SetModuleEnabled(o.moduleId, checked)
 					else
 						ns.db.options[o.key] = checked
-						if o.key == "autoSubcrafts" and checked and ns.ReconcileQueueSubcrafts then
+						if o.key == "neutralSeparateDB" then
+							ns._neutralMarketSession = checked and (ns.IsNeutralAuctionOpen and ns.IsNeutralAuctionOpen()) or false
+							if ns.BumpDemandRev then
+								ns:BumpDemandRev()
+							end
+							if ns.EvaluateAllSnipes then
+								ns:EvaluateAllSnipes(true)
+							end
+						elseif o.key == "autoSubcrafts" and checked and ns.ReconcileQueueSubcrafts then
 							if ns:ReconcileQueueSubcrafts() and ns.OnQueueUpdated then
 								ns:OnQueueUpdated(true)
 							end

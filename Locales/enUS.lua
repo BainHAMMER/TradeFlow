@@ -469,5 +469,8 @@ ns.Locales.en = {
 	["PROFIT_SORT_DEMAND"] = "Sort: Demand",
 	["DEMAND_SRC_MANUAL"] = "[Manual]",
 	["DEMAND_SRC_AUTO"] = "[Auto]",
+	["OPT_NEUTRAL_DB"] = "Separate Neutral AH database",
+	["OPT_NEUTRAL_DB_TIP"] = "Maintain separate prices, stock, and demand stats for the Neutral Auction House (Booty Bay, Gadgetzan, Everlook) with a 15% cut instead of 5%. When disabled, Neutral AH will not overwrite your main faction database while Sniper still catches cheap deals.",
+	["DEMAND_NEUTRAL_SKIP"] = "Demand: sampling skipped on Neutral AH (enable 'Separate Neutral AH database' in Settings to track neutral demand separately).",
 }
 

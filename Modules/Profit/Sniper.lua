@@ -111,7 +111,8 @@ function ns:GetSnipeLiveMarketPrice(itemID)
 	if not itemID or itemID <= 0 then
 		return nil, nil
 	end
-	local stock = self.realmDB and self.realmDB.ahStock and self.realmDB.ahStock[itemID]
+	local mdb = self.GetMarketDB and self:GetMarketDB() or self.realmDB
+	local stock = mdb and mdb.ahStock and mdb.ahStock[itemID]
 	local now = time and time() or 0
 	if stock and stock.price and stock.price > 0 then
 		if not stock.ts or stock.ts <= 0 or now <= 0 or (now - stock.ts) <= MAX_SNIPE_STOCK_AGE then
@@ -124,6 +125,9 @@ end
 
 local function UpdateSnipeMarketEMA(target, livePrice, now, stockTs)
 	if not (target and livePrice and livePrice > 0) then
+		return false
+	end
+	if ns.IsNeutralAuctionOpen and ns.IsNeutralAuctionOpen() then
 		return false
 	end
 	local opts = ns.db and ns.db.options
@@ -1326,7 +1330,8 @@ function ns:EvaluateSnipeItem(itemID, silent)
 		self.snipeHits[itemID] = nil
 		return nil
 	end
-	local stock = self.realmDB and self.realmDB.ahStock and self.realmDB.ahStock[itemID]
+	local mdb = self.GetMarketDB and self:GetMarketDB() or self.realmDB
+	local stock = mdb and mdb.ahStock and mdb.ahStock[itemID]
 	local now = time and time() or 0
 	if not stock or (stock.ts and stock.ts > 0 and now > 0 and (now - stock.ts) > MAX_SNIPE_STOCK_AGE) then
 		self.snipeHits[itemID] = nil
@@ -1412,6 +1417,16 @@ function ns:EvaluateSnipeItem(itemID, silent)
 
 	self.snipeHits[itemID] = nil
 	return nil
+end
+
+function ns:EvaluateAllSnipes(silent)
+	self.snipeHits = {}
+	for itemID in pairs(EnsureSnipeDB()) do
+		self:EvaluateSnipeItem(itemID, silent ~= false)
+	end
+	if self.RefreshSnipeUI then
+		self:RefreshSnipeUI()
+	end
 end
 
 function ns:GetSnipeHitList()
@@ -1650,10 +1665,11 @@ local function HandleSnipeBatchResults(results, isAdded)
 	end
 
 	-- Чанк полностью получен: убираем устаревшие хиты по позициям, которых на AH больше нет (0 лотов)
+	local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
 	for itemID in pairs(chunkSet) do
 		if not batch.seen[itemID] then
-			if ns.realmDB and ns.realmDB.ahStock then
-				ns.realmDB.ahStock[itemID] = nil
+			if mdb and mdb.ahStock then
+				mdb.ahStock[itemID] = nil
 			end
 			ns:EvaluateSnipeItem(itemID, true)
 		end
@@ -1771,15 +1787,17 @@ local function ClearStaleSnipeHit(itemID, newMinPrice)
 	if itemID and ns.snipeHits then
 		ns.snipeHits[itemID] = nil
 	end
-	if itemID and ns.realmDB and ns.realmDB.ahStock and ns.realmDB.ahStock[itemID] then
+	local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+	if itemID and mdb and mdb.ahStock and mdb.ahStock[itemID] then
 		if newMinPrice and newMinPrice > 0 then
-			local s = ns.realmDB.ahStock[itemID]
+			local s = mdb.ahStock[itemID]
 			s.price = newMinPrice
-			s.tiers = { { newMinPrice, s.total or 1 } }
+			s.tiers = nil
+			s.qty = nil
 			s.isAggregate = true
 			s.ts = (time and time()) or s.ts
 		else
-			ns.realmDB.ahStock[itemID] = nil
+			mdb.ahStock[itemID] = nil
 		end
 	end
 end
@@ -1846,7 +1864,8 @@ RequestTopSnipeHitDetails = function()
 	if not IsCommodityItem(itemID) then
 		return
 	end
-	local stock = ns.realmDB and ns.realmDB.ahStock and ns.realmDB.ahStock[itemID]
+	local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+	local stock = mdb and mdb.ahStock and mdb.ahStock[itemID]
 	if stock and not stock.isAggregate and stock.tiers and #stock.tiers > 0 then
 		return
 	end
