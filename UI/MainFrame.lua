@@ -2024,7 +2024,8 @@ function ns:UpdateEconBox(d, e)
 			local v = e.alts and e.alts[src]
 			if v then
 				anyOutput = true
-				Add(L[OUTPUT_LABEL_KEYS[src]], ns.FormatMoney(v), src ~= e.outSource)
+				local lbl = self.FormatCutLabel and self:FormatCutLabel(L[OUTPUT_LABEL_KEYS[src]]) or L[OUTPUT_LABEL_KEYS[src]]
+				Add(lbl, ns.FormatMoney(v), src ~= e.outSource)
 			end
 		end
 		if not anyOutput then
@@ -2126,7 +2127,7 @@ function ns:UpdateDisenchantBlock(d, outItemID, numReagents)
 	b:SetHeight(14 + shown * 16 + 16)
 	b.totalLabel:ClearAllPoints()
 	b.totalLabel:SetPoint("TOPLEFT", b, "TOPLEFT", 25, totalTop)
-	b.totalLabel:SetText(L["DE_AVG_LABEL"])
+	b.totalLabel:SetText(self.FormatCutLabel and self:FormatCutLabel(L["DE_AVG_LABEL"]) or L["DE_AVG_LABEL"])
 	b.totalValue:ClearAllPoints()
 	b.totalValue:SetPoint("TOPRIGHT", b, "TOPRIGHT", -4, totalTop)
 	b.totalValue:SetText(deNet and ns.FormatMoney(deNet) or "|cff888888-|r")
@@ -2554,7 +2555,9 @@ function ns:ToggleSettingsFrame()
 						ns.db.options[o.key] = checked
 						if o.key == "neutralSeparateDB" then
 							ns._neutralMarketSession = checked and (ns.IsNeutralAuctionOpen and ns.IsNeutralAuctionOpen()) or false
-							if ns.BumpDemandRev then
+							if ns.OnNeutralModeChanged then
+								ns:OnNeutralModeChanged()
+							elseif ns.BumpDemandRev then
 								ns:BumpDemandRev()
 							end
 							if ns.EvaluateAllSnipes then

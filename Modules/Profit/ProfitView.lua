@@ -9,6 +9,7 @@ local VISIBLE_ROWS = 8
 local PROFIT_VISIBLE_ROWS = 7
 local CHANNELS = { "all", "safe", "ah" }
 local SORTS = { "profit", "gph", "demand", "margin", "craftable" }
+local SORTS_NO_DEMAND = { "profit", "gph", "margin", "craftable" }
 
 local function GetVisibleRows(f)
 	return (f and (f.subMode == "profit" or f.subMode == "demand")) and PROFIT_VISIBLE_ROWS or VISIBLE_ROWS
@@ -93,6 +94,9 @@ local function FormatChannelTag(src, ageDays)
 		or (src == "ah" and "PROFIT_SRC_AH")
 		or "SOURCE_UNKNOWN"
 	local label = L[key] or src or ""
+	if ns.FormatCutLabel then
+		label = ns:FormatCutLabel(label)
+	end
 	if src == "ah" and ageDays and ageDays > 0 then
 		return string.format("%s (%d%s)", label, ageDays, L["PROFIT_DAYS_SHORT"])
 	end
@@ -101,12 +105,17 @@ end
 
 function ProfitMod:GetFilters()
 	local opts = (ns.db and ns.db.options) or {}
+	local demandEnabled = ns.IsModuleEnabled and ns:IsModuleEnabled("demand")
+	local sortBy = opts.profitSort or "profit"
+	if not demandEnabled and sortBy == "demand" then
+		sortBy = "profit"
+	end
 	return {
 		channel = opts.profitChannel or "all",
-		sortBy = opts.profitSort or "profit",
+		sortBy = sortBy,
 		profFilter = opts.profitProfFilter or 0,
 		onlyOwned = opts.profitOnlyOwned == true,
-		onlyHot = opts.profitOnlyHot == true,
+		onlyHot = demandEnabled and (opts.profitOnlyHot == true) or false,
 		includeAlts = opts.profitIncludeAlts == true,
 		freshOnly = opts.profitFreshOnly ~= false,
 		includeTrainer = opts.profitIncludeTrainer == true,
@@ -193,7 +202,8 @@ function ProfitMod:CreateView(parent)
 	sortBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	sortBtn:SetScript("OnClick", function(_, button)
 		if ns.db and ns.db.options then
-			ns.db.options.profitSort = CycleValue(SORTS, ns.db.options.profitSort or "profit", button == "RightButton" and -1 or 1)
+			local list = (ns.IsModuleEnabled and ns:IsModuleEnabled("demand")) and SORTS or SORTS_NO_DEMAND
+			ns.db.options.profitSort = CycleValue(list, ns.db.options.profitSort or "profit", button == "RightButton" and -1 or 1)
 		end
 		f.offset = 0
 		ProfitMod:OnRefresh()
@@ -357,10 +367,6 @@ function ProfitMod:CreateView(parent)
 	local snipeAddBox = CreateFrame("EditBox", nil, sniperTop, "InputBoxTemplate")
 	snipeAddBox:SetSize(270, 20)
 	snipeAddBox:SetPoint("TOPLEFT", 6, -24)
-	snipeAddBox:SetAutoFocus(false)
-	snipeAddBox.placeholder = snipeAddBox:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-	snipeAddBox.placeholder:SetPoint("LEFT", 4, 0)
-	snipeAddBox.placeholder:SetText(L["SNIPE_ADD_PLACEHOLDER"])
 
 	local snipePriceBox = CreateFrame("EditBox", nil, sniperTop, "InputBoxTemplate")
 	snipePriceBox:SetSize(112, 20)
@@ -401,17 +407,55 @@ function ProfitMod:CreateView(parent)
 		return itemID, displayName
 	end
 
-	local function FillItemIntoAddBox(itemID, displayName, focusPrice)
-		snipeAddBox.pickedItemID = itemID
-		local txt = (displayName and displayName ~= "") and displayName or tostring(itemID)
-		snipeAddBox:SetText(txt)
-		snipeAddBox.placeholder:SetShown(false)
-		if focusPrice then
-			snipePriceBox:SetFocus()
-			if snipePriceBox.HighlightText then
-				snipePriceBox:HighlightText()
+	local function BindItemInputBox(box, addBtn, onPick, onSubmit, onCursorSubmit)
+		box:SetAutoFocus(false)
+		box.placeholder = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+		box.placeholder:SetPoint("LEFT", 4, 0)
+		box.placeholder:SetText(L["SNIPE_ADD_PLACEHOLDER"])
+		local function FillBox(itemID, displayName)
+			box.pickedItemID = itemID
+			box:SetText((displayName and displayName ~= "") and displayName or tostring(itemID))
+			box.placeholder:SetShown(false)
+			if onPick then
+				onPick(itemID, displayName)
 			end
 		end
+		box:SetScript("OnTextChanged", function(self, userInput)
+			self.placeholder:SetShown((self:GetText() or "") == "")
+			if userInput then
+				self.pickedItemID = nil
+			end
+		end)
+		if box.HasScript and box:HasScript("OnReceiveDrag") then
+			box:SetScript("OnReceiveDrag", function()
+				local id, itemName = PickCursorItemID()
+				if id then
+					FillBox(id, itemName)
+				end
+			end)
+		end
+		box:SetScript("OnMouseDown", function()
+			if CursorHasItem and CursorHasItem() then
+				local id, itemName = PickCursorItemID()
+				if id then
+					FillBox(id, itemName)
+				end
+			end
+		end)
+		box:SetScript("OnEnterPressed", onSubmit)
+		box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+		ns.AttachTooltip(box, L["SNIPE_ADD_BTN"], L["SNIPE_ADD_TIP"])
+
+		local function TryAddCursorOrBox()
+			local id = PickCursorItemID()
+			if id then
+				onCursorSubmit(id)
+				return
+			end
+			onSubmit()
+		end
+		addBtn:SetScript("OnClick", TryAddCursorOrBox)
+		addBtn:SetScript("OnReceiveDrag", TryAddCursorOrBox)
 	end
 
 	local function SubmitManualSnipe()
@@ -423,39 +467,6 @@ function ProfitMod:CreateView(parent)
 			snipePriceBox:ClearFocus()
 		end
 	end
-
-	snipeAddBox:SetScript("OnTextChanged", function(self, userInput)
-		self.placeholder:SetShown((self:GetText() or "") == "")
-		if userInput then
-			self.pickedItemID = nil
-		end
-	end)
-	if snipeAddBox.HasScript and snipeAddBox:HasScript("OnReceiveDrag") then
-		snipeAddBox:SetScript("OnReceiveDrag", function()
-			local id, itemName = PickCursorItemID()
-			if id then
-				FillItemIntoAddBox(id, itemName, true)
-			end
-		end)
-	end
-	snipeAddBox:SetScript("OnMouseDown", function()
-		if CursorHasItem and CursorHasItem() then
-			local id, itemName = PickCursorItemID()
-			if id then
-				FillItemIntoAddBox(id, itemName, true)
-			end
-		end
-	end)
-	snipeAddBox:SetScript("OnTabPressed", function() snipePriceBox:SetFocus() end)
-	snipeAddBox:SetScript("OnEnterPressed", SubmitManualSnipe)
-	snipeAddBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-	snipeAddBox:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_TOP")
-		GameTooltip:SetText(L["SNIPE_ADD_BTN"], 1, 0.82, 0)
-		GameTooltip:AddLine(L["SNIPE_ADD_TIP"], 0.85, 0.85, 0.85, true)
-		GameTooltip:Show()
-	end)
-	snipeAddBox:SetScript("OnLeave", GameTooltip_Hide)
 
 	snipePriceBox:SetScript("OnTextChanged", function(self)
 		self.placeholder:SetShown((self:GetText() or "") == "")
@@ -475,20 +486,25 @@ function ProfitMod:CreateView(parent)
 	snipeAddBtn:SetSize(76, 20)
 	snipeAddBtn:SetPoint("LEFT", snipePriceBox, "RIGHT", 5, 0)
 	snipeAddBtn:SetText(L["SNIPE_ADD_BTN"])
-	local function TryAddCursorOrBox()
-		local id = PickCursorItemID()
-		if id and ns.AddManualSnipeTarget then
-			if ns:AddManualSnipeTarget(nil, snipePriceBox:GetText(), id) then
+	BindItemInputBox(
+		snipeAddBox,
+		snipeAddBtn,
+		function()
+			snipePriceBox:SetFocus()
+			if snipePriceBox.HighlightText then
+				snipePriceBox:HighlightText()
+			end
+		end,
+		SubmitManualSnipe,
+		function(id)
+			if ns.AddManualSnipeTarget and ns:AddManualSnipeTarget(nil, snipePriceBox:GetText(), id) then
 				snipeAddBox.pickedItemID = nil
 				snipeAddBox:SetText("")
 				snipePriceBox:SetText("")
 			end
-			return
 		end
-		SubmitManualSnipe()
-	end
-	snipeAddBtn:SetScript("OnClick", TryAddCursorOrBox)
-	snipeAddBtn:SetScript("OnReceiveDrag", TryAddCursorOrBox)
+	)
+	snipeAddBox:SetScript("OnTabPressed", function() snipePriceBox:SetFocus() end)
 
 	f.snipeAddBox = snipeAddBox
 	f.snipePriceBox = snipePriceBox
@@ -711,65 +727,25 @@ function ProfitMod:CreateView(parent)
 	demandAddBox:SetHeight(20)
 	demandAddBox:SetPoint("TOPLEFT", 6, -24)
 	demandAddBox:SetPoint("RIGHT", demandAddBtn, "LEFT", -6, 0)
-	demandAddBox:SetAutoFocus(false)
-	demandAddBox.placeholder = demandAddBox:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-	demandAddBox.placeholder:SetPoint("LEFT", 4, 0)
-	demandAddBox.placeholder:SetText(L["SNIPE_ADD_PLACEHOLDER"])
 
-	local function SubmitManualDemand()
-		if ns.AddManualDemandWatchItem and ns:AddManualDemandWatchItem(demandAddBox:GetText(), demandAddBox.pickedItemID) then
-			demandAddBox.pickedItemID = nil
-			demandAddBox:SetText("")
-			demandAddBox:ClearFocus()
-		end
-	end
-
-	local function FillDemandAddBox(itemID, displayName)
-		demandAddBox.pickedItemID = itemID
-		local txt = (displayName and displayName ~= "") and displayName or tostring(itemID)
-		demandAddBox:SetText(txt)
-		demandAddBox.placeholder:SetShown(false)
-	end
-
-	demandAddBox:SetScript("OnTextChanged", function(self, userInput)
-		self.placeholder:SetShown((self:GetText() or "") == "")
-		if userInput then
-			self.pickedItemID = nil
-		end
-	end)
-	if demandAddBox.HasScript and demandAddBox:HasScript("OnReceiveDrag") then
-		demandAddBox:SetScript("OnReceiveDrag", function()
-			local id, itemName = PickCursorItemID()
-			if id then
-				FillDemandAddBox(id, itemName)
+	BindItemInputBox(
+		demandAddBox,
+		demandAddBtn,
+		nil,
+		function()
+			if ns.AddManualDemandWatchItem and ns:AddManualDemandWatchItem(demandAddBox:GetText(), demandAddBox.pickedItemID) then
+				demandAddBox.pickedItemID = nil
+				demandAddBox:SetText("")
+				demandAddBox:ClearFocus()
 			end
-		end)
-	end
-	demandAddBox:SetScript("OnMouseDown", function()
-		if CursorHasItem and CursorHasItem() then
-			local id, itemName = PickCursorItemID()
-			if id then
-				FillDemandAddBox(id, itemName)
-			end
-		end
-	end)
-	demandAddBox:SetScript("OnEnterPressed", SubmitManualDemand)
-	demandAddBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-	ns.AttachTooltip(demandAddBox, L["SNIPE_ADD_BTN"], L["SNIPE_ADD_TIP"])
-
-	local function TryAddDemandCursorOrBox()
-		local id = PickCursorItemID()
-		if id and ns.AddManualDemandWatchItem then
-			if ns:AddManualDemandWatchItem(nil, id) then
+		end,
+		function(id)
+			if ns.AddManualDemandWatchItem and ns:AddManualDemandWatchItem(nil, id) then
 				demandAddBox.pickedItemID = nil
 				demandAddBox:SetText("")
 			end
-			return
 		end
-		SubmitManualDemand()
-	end
-	demandAddBtn:SetScript("OnClick", TryAddDemandCursorOrBox)
-	demandAddBtn:SetScript("OnReceiveDrag", TryAddDemandCursorOrBox)
+	)
 	f.demandAddBox = demandAddBox
 	ns.demandAddBox = demandAddBox
 
@@ -1062,12 +1038,26 @@ function ProfitMod:CreateView(parent)
 			if button == "MiddleButton" then
 				local chartItem = ((f.subMode == "sniper" or f.subMode == "demand") and e.itemID) or e.outItemID or e.itemID
 				if chartItem and chartItem > 0 and ns.TogglePriceChart then
-					ns:TogglePriceChart(chartItem, e.craftCost, self)
+					local cost = e.craftCost
+					if not cost and e.recipeID and ns.GetRecipeEconomy then
+						local totalCost = ns:GetRecipeEconomy(e.recipeID)
+						if totalCost then
+							local rec = ns.GetRecipeRecord and ns:GetRecipeRecord(e.recipeID)
+							cost = math.floor(totalCost / math.max(1, (rec and rec.numMade) or 1) + 0.5)
+						end
+					end
+					ns:TogglePriceChart(chartItem, cost, self)
 				end
 				return
 			end
 			if f.subMode == "demand" then
 				if ns:HandleItemClick(e.itemID, e.recipeID) then
+					return
+				end
+				if button == "RightButton" then
+					if e.recipeID and ns.ToggleRecipeFavorite then
+						ns:ToggleRecipeFavorite(e.recipeID)
+					end
 					return
 				end
 				if e.recipeID then
@@ -1238,6 +1228,9 @@ function ProfitMod:RenderRows()
 				row.enableCb:Hide()
 				row.icon:ClearAllPoints()
 				row.icon:SetPoint("LEFT", 4, 0)
+				row.icon:SetAlpha(1)
+				row.title:SetAlpha(1)
+				row.sub:SetAlpha(1)
 				local favPrefix = (e.isFavorite and ns.GetFavoriteIconMarkup) and ns:GetFavoriteIconMarkup() or ""
 				local srcBadge = ""
 				if e.isManual then
@@ -1533,11 +1526,17 @@ function ProfitMod:OnRefresh()
 	f.subLogBtn:SetText(string.format(L["PROFIT_SUBTAB_LOG"], #activeLog))
 
 	local demandEnabled = ns.IsModuleEnabled and ns:IsModuleEnabled("demand")
+	local demandTracked, demandCounts
 	if f.subDemandBtn then
 		f.subDemandBtn:SetShown(demandEnabled)
 		if demandEnabled then
-			local tracked = ns.GetDemandTrackedItems and ns:GetDemandTrackedItems() or {}
-			f.subDemandBtn:SetText(string.format(L["PROFIT_SUBTAB_DEMAND"], #tracked))
+			if ns.GetDemandTrackedItems then
+				local tList, _, tCounts = ns:GetDemandTrackedItems(f.subMode ~= "demand")
+				demandTracked, demandCounts = tList or {}, tCounts
+			else
+				demandTracked = {}
+			end
+			f.subDemandBtn:SetText(string.format(L["PROFIT_SUBTAB_DEMAND"], #demandTracked))
 		elseif f.subMode == "demand" then
 			f.subMode = "profit"
 			ns.SetTabButtonActive(f.subProfitBtn, true)
@@ -1562,11 +1561,8 @@ function ProfitMod:OnRefresh()
 		if f.cbDemandAuto then
 			f.cbDemandAuto:SetChecked(ns.IsDemandAutoScanEnabled and ns:IsDemandAutoScanEnabled() or false)
 		end
-		local tracked, _, counts
-		if ns.GetDemandTrackedItems then
-			tracked, _, counts = ns:GetDemandTrackedItems()
-		end
-		tracked = tracked or {}
+		local tracked = demandTracked or {}
+		local counts = demandCounts
 		local rows = {}
 		for _, t in ipairs(tracked) do
 			local d = ns.GetDemandInfo and ns:GetDemandInfo(t.itemID) or {}

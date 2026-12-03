@@ -127,7 +127,9 @@ local function UpdateSnipeMarketEMA(target, livePrice, now, stockTs)
 	if not (target and livePrice and livePrice > 0) then
 		return false
 	end
-	if ns.IsNeutralAuctionOpen and ns.IsNeutralAuctionOpen() then
+	if (ns.IsNeutralAuctionOpen and ns.IsNeutralAuctionOpen())
+		or (ns.IsNeutralMarketActive and ns:IsNeutralMarketActive())
+	then
 		return false
 	end
 	local opts = ns.db and ns.db.options
@@ -1242,6 +1244,29 @@ function ns:SetSnipeTargetPrice(itemID, maxPrice, isManual)
 	return true
 end
 
+local function GetFactionSnipeReferencePrice(itemID)
+	if not ((ns.IsNeutralAuctionOpen and ns.IsNeutralAuctionOpen())
+		or (ns.IsNeutralMarketActive and ns:IsNeutralMarketActive()))
+	then
+		return ns:GetSnipeLiveMarketPrice(itemID)
+	end
+	local stock = ns.realmDB and ns.realmDB.ahStock and ns.realmDB.ahStock[itemID]
+	local now = time and time() or 0
+	if stock and stock.price and stock.price > 0 then
+		if not stock.ts or stock.ts <= 0 or now <= 0 or (now - stock.ts) <= MAX_SNIPE_STOCK_AGE then
+			return stock.price
+		end
+	end
+	local api = Auctionator and Auctionator.API and Auctionator.API.v1
+	if api and api.GetAuctionPriceByItemID then
+		local ok, price = pcall(api.GetAuctionPriceByItemID, "TradeFlow", itemID)
+		if ok and type(price) == "number" and price > 0 then
+			return price
+		end
+	end
+	return nil
+end
+
 function ns:ResetSnipeTargetPin(itemID)
 	local targets = EnsureSnipeDB()
 	local t = targets[itemID]
@@ -1251,7 +1276,7 @@ function ns:ResetSnipeTargetPin(itemID)
 	local now = time and time() or 0
 	t.manual = false
 	t.lowStreak = 0
-	local cur = self:GetSnipeLiveMarketPrice(itemID)
+	local cur = GetFactionSnipeReferencePrice(itemID)
 	if cur and cur > 0 then
 		t.emaPrice = cur
 		t.lastEmaAt = now
@@ -1271,7 +1296,7 @@ function ns:RepriceSnipeTargets(ratio)
 	local updated = 0
 	for itemID, t in pairs(targets) do
 		if not t.manual then
-			local cur = self:GetSnipeLiveMarketPrice(itemID)
+			local cur = GetFactionSnipeReferencePrice(itemID)
 			if cur and cur > 0 then
 				t.maxPrice = math.max(1, math.floor(cur * r + 0.5))
 				t.ts = now
@@ -2181,6 +2206,12 @@ end
 
 function ns:IsSnipePurchaseActive()
 	return (pendingBuy ~= nil and pendingBuy.state ~= "confirm") or buyApiDepth > 0
+end
+
+function ns:IsSnipeQueryActive()
+	return activeSnipeBatch ~= nil
+		or pendingSnipeDetailItemID ~= nil
+		or self:IsSnipePurchaseActive()
 end
 
 function ns:RefreshSnipeBar()

@@ -1567,11 +1567,15 @@ local function BuildMailSellerSnap()
 	for i = 1, n do
 		local _, _, _, subject, money = GetInboxHeaderInfo(i)
 		if money and money > 0 then
-			local invoiceType, itemName, count
+			local invoiceType, itemName, count, isNeutralSale
 			if GetInboxInvoiceInfo then
-				local ok, iType, iName, _, _, _, _, _, _, _, _, iCount = pcall(GetInboxInvoiceInfo, i)
+				local ok, iType, iName, _, iBid, iBuyout, _, iConsign, _, _, _, iCount = pcall(GetInboxInvoiceInfo, i)
 				if ok then
 					invoiceType, itemName, count = iType, iName, iCount
+					local saleBase = (tonumber(iBuyout) and iBuyout > 0 and iBuyout) or tonumber(iBid) or 0
+					if saleBase > 0 and tonumber(iConsign) and iConsign > 0 then
+						isNeutralSale = (iConsign >= saleBase * 0.10)
+					end
 				end
 			end
 			if (not itemName or itemName == "") and subjPat and type(subject) == "string" then
@@ -1587,11 +1591,12 @@ local function BuildMailSellerSnap()
 				if itemID then
 					local rawCount = tonumber(count)
 					local qty = math.max(1, (rawCount and rawCount > 0 and rawCount) or suffixQty or 1)
-					local key = (subject or "") .. "|" .. itemID .. "|" .. money
+					local mTag = (isNeutralSale == true and "N") or (isNeutralSale == false and "F") or ""
+					local key = (subject or "") .. "|" .. itemID .. "|" .. money .. "|" .. mTag
 					counts[key] = (counts[key] or 0) + 1
 					local entry = entries[key]
 					if not entry then
-						entries[key] = { itemID = itemID, count = qty, money = money }
+						entries[key] = { itemID = itemID, count = qty, money = money, isNeutral = isNeutralSale }
 					elseif qty > entry.count then
 						entry.count = qty
 					end
@@ -1643,7 +1648,7 @@ local function FlushPendingMailSales(now)
 		if earned > 0 then
 			ns:RecordCashflowIncome("ah_sell", entry.itemID, entry.count, earned)
 			if ns.RecordDemandOwnSale and entry.itemID and entry.count then
-				ns:RecordDemandOwnSale(entry.itemID, entry.count)
+				ns:RecordDemandOwnSale(entry.itemID, entry.count, entry.isNeutral)
 			end
 			DecrementCraftedItem(entry.itemID, entry.count)
 			pendingMailMoney.amount = math.max(0, pendingMailMoney.amount - earned)
@@ -1714,6 +1719,7 @@ local function CheckMailSellerUpdate(now)
 							itemID = info.itemID,
 							count = info.count,
 							money = info.money,
+							isNeutral = info.isNeutral,
 							ts = now,
 						}
 					end

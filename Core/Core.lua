@@ -220,7 +220,8 @@ end
 
 -- Общие проверки API, нейтрального АХ и слотов торговца
 function ns.IsAuctionHouseOpen()
-	return (AuctionHouseFrame and AuctionHouseFrame:IsShown())
+	return ns._ahEventOpen == true
+		or (AuctionHouseFrame and AuctionHouseFrame:IsShown())
 		or (AuctionFrame and AuctionFrame:IsShown())
 end
 
@@ -230,6 +231,26 @@ local NEUTRAL_AH_MAP_IDS = {
 	[1452] = true, [83] = true,               -- Зимние Ключи / Круговзор
 }
 
+local function IsPlayerInNeutralAhZone()
+	if not (C_Map and C_Map.GetBestMapForUnit) then
+		return false
+	end
+	local mapID = C_Map.GetBestMapForUnit("player")
+	if not mapID then
+		return false
+	end
+	if NEUTRAL_AH_MAP_IDS[mapID] then
+		return true
+	end
+	if C_Map.GetMapInfo then
+		local info = C_Map.GetMapInfo(mapID)
+		if info and info.parentMapID and NEUTRAL_AH_MAP_IDS[info.parentMapID] then
+			return true
+		end
+	end
+	return false
+end
+
 local function DetectNeutralAuctioneer()
 	if GetAuctionHouseDepositRate then
 		local ok, rate = pcall(GetAuctionHouseDepositRate)
@@ -237,32 +258,23 @@ local function DetectNeutralAuctioneer()
 			return rate > 10
 		end
 	end
-	if UnitExists and UnitExists("npc") and UnitFactionGroup then
-		local npcFaction = UnitFactionGroup("npc")
+	local unit = (UnitExists and UnitExists("npc") and "npc")
+		or (UnitExists and UnitExists("target") and "target")
+		or nil
+	if unit and UnitFactionGroup then
+		local npcFaction = UnitFactionGroup(unit)
 		local playerFaction = UnitFactionGroup("player")
 		if npcFaction and playerFaction then
 			return npcFaction ~= playerFaction
 		end
-		if npcFaction == nil and C_Map and C_Map.GetBestMapForUnit then
-			local mapID = C_Map.GetBestMapForUnit("player")
-			if mapID and NEUTRAL_AH_MAP_IDS[mapID] then
-				return true
-			end
-			if mapID and C_Map.GetMapInfo then
-				local info = C_Map.GetMapInfo(mapID)
-				if info and info.parentMapID and NEUTRAL_AH_MAP_IDS[info.parentMapID] then
-					return true
-				end
-			end
-		end
 	end
-	return false
+	return IsPlayerInNeutralAhZone()
 end
 
 ns._tempNeutralMarket = { ahStock = {}, isTempNeutral = true }
 
 function ns.IsNeutralAuctionOpen()
-	return ns.IsAuctionHouseOpen() and ns._neutralAhOpen == true
+	return ns._neutralAhOpen == true
 end
 
 function ns:IsNeutralSeparateDBEnabled()
@@ -275,6 +287,17 @@ end
 
 function ns:GetActiveAuctionCut()
 	return self:IsNeutralMarketActive() and 0.15 or 0.05
+end
+
+function ns:FormatCutLabel(text)
+	if type(text) ~= "string" then
+		return text
+	end
+	local pct = math.floor((self:GetActiveAuctionCut() or 0.05) * 100 + 0.5)
+	if pct == 5 then
+		return text
+	end
+	return (text:gsub("%-5%%", "-" .. pct .. "%%"))
 end
 
 function ns:GetMarketDB()
@@ -292,12 +315,14 @@ function ns:GetMarketDB()
 end
 
 local neutralAhFrame = CreateFrame("Frame")
-pcall(neutralAhFrame.RegisterEvent, neutralAhFrame, "AUCTION_HOUSE_SHOW")
-pcall(neutralAhFrame.RegisterEvent, neutralAhFrame, "AUCTION_HOUSE_CLOSED")
+for _, ev in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD" }) do
+	pcall(neutralAhFrame.RegisterEvent, neutralAhFrame, ev)
+end
 neutralAhFrame:SetScript("OnEvent", function(_, event)
 	if event == "AUCTION_HOUSE_SHOW" then
 		local prevMarket = ns:GetMarketDB()
 		wipe(ns._tempNeutralMarket.ahStock)
+		ns._ahEventOpen = true
 		ns._neutralAhOpen = DetectNeutralAuctioneer()
 		ns._neutralMarketSession = ns._neutralAhOpen and ns:IsNeutralSeparateDBEnabled()
 		if ns:GetMarketDB() ~= prevMarket then
@@ -313,9 +338,27 @@ neutralAhFrame:SetScript("OnEvent", function(_, event)
 		end
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		local hadTemp = ns._neutralAhOpen and not ns:IsNeutralSeparateDBEnabled()
+		ns._ahEventOpen = false
 		ns._neutralAhOpen = false
 		wipe(ns._tempNeutralMarket.ahStock)
 		if hadTemp then
+			if ns.EvaluateAllSnipes then
+				ns:EvaluateAllSnipes(true)
+			end
+			if ns.InvalidatePrices then
+				ns:InvalidatePrices()
+			end
+		end
+	elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+		if event == "PLAYER_ENTERING_WORLD" then
+			ns._ahEventOpen = false
+			ns._neutralAhOpen = false
+		end
+		if ns._neutralMarketSession and not ns._neutralAhOpen and not IsPlayerInNeutralAhZone() then
+			ns._neutralMarketSession = false
+			if ns.BumpDemandRev then
+				ns:BumpDemandRev()
+			end
 			if ns.EvaluateAllSnipes then
 				ns:EvaluateAllSnipes(true)
 			end
@@ -934,7 +977,7 @@ function ns:ShowRecipeTooltip(owner, recipeID)
 				or (outSource == "disenchant" and L["OUTPUT_VALUE_DE"])
 				or (outSource == "vendor" and L["OUTPUT_VALUE_VENDOR"])
 				or L["OUTPUT_VALUE"]
-			GameTooltip:AddDoubleLine(outLabel, ns.FormatMoney(outVal), 0.8, 0.8, 0.8, 1, 1, 1)
+			GameTooltip:AddDoubleLine(self:FormatCutLabel(outLabel), ns.FormatMoney(outVal), 0.8, 0.8, 0.8, 1, 1, 1)
 		end
 		if profit then
 			GameTooltip:AddDoubleLine(L["NET_PROFIT"], ns.FormatMoney(profit, true), 0.8, 0.8, 0.8, 1, 1, 1)
@@ -1368,6 +1411,9 @@ function ns:ToggleRecipeFavorite(recipeID)
 
 	local sent = false
 	local rec = self:GetRecipeRecord(recipeID)
+	if newFav and rec and rec.outputItemID and self.ClearDemandWatchExclusion then
+		self:ClearDemandWatchExclusion(rec.outputItemID)
+	end
 	local activeSL = self.GetActiveClientSkillLine and self:GetActiveClientSkillLine() or nil
 	if C_TradeSkillUI and C_TradeSkillUI.SetRecipeFavorite and (not rec or not rec.skillLine or activeSL == rec.skillLine) then
 		local canFav = true

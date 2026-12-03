@@ -642,7 +642,18 @@ local function EnsureTrackedAhItems()
 	return trackedAhItems
 end
 
-local function IsTrackedAhItem(itemID)
+local function IsDemandWatched(itemID, marketDB)
+	if marketDB and type(marketDB.demandWatch) == "table" and type(marketDB.demandWatch[itemID]) == "table" then
+		return true
+	end
+	local curMdb = ns.GetMarketDB and ns:GetMarketDB()
+	if curMdb and curMdb ~= marketDB and type(curMdb.demandWatch) == "table" and type(curMdb.demandWatch[itemID]) == "table" then
+		return true
+	end
+	return false
+end
+
+local function IsTrackedAhItem(itemID, marketDB)
 	if not (itemID and itemID > 0) then
 		return false
 	end
@@ -650,17 +661,20 @@ local function IsTrackedAhItem(itemID)
 	if map[itemID] or (ns.ItemProducedBy and ns.ItemProducedBy[itemID]) then
 		return true
 	end
+	if IsDemandWatched(itemID, marketDB) then
+		return true
+	end
 	local snipes = ns.GetSnipeTargets and ns:GetSnipeTargets()
 	return snipes ~= nil and snipes[itemID] ~= nil
 end
 
-local function PruneStockTable(stock, now)
+local function PruneStockTable(stock, now, ownerDB)
 	if type(stock) ~= "table" then
 		return
 	end
 	for itemID, entry in pairs(stock) do
 		local stale = now > 0 and entry and entry.ts and (now - entry.ts) > AH_STOCK_MAX_AGE
-		if stale or not IsTrackedAhItem(itemID) then
+		if stale or not IsTrackedAhItem(itemID, ownerDB) then
 			stock[itemID] = nil
 		elseif type(entry) == "table" then
 			if entry.isAggregate then
@@ -680,14 +694,14 @@ local function PruneAuctionStock()
 	if ns.db and type(ns.db.realms) == "table" then
 		for _, rDB in pairs(ns.db.realms) do
 			if type(rDB) == "table" then
-				PruneStockTable(rDB.ahStock, now)
+				PruneStockTable(rDB.ahStock, now, rDB)
 				if type(rDB.neutral) == "table" then
-					PruneStockTable(rDB.neutral.ahStock, now)
+					PruneStockTable(rDB.neutral.ahStock, now, rDB.neutral)
 				end
 			end
 		end
 	elseif ns.realmDB then
-		PruneStockTable(ns.realmDB.ahStock, now)
+		PruneStockTable(ns.realmDB.ahStock, now, ns.realmDB)
 	end
 	if ns.db and type(ns.db.sellPrices) == "table" then
 		for id, price in pairs(ns.db.sellPrices) do
@@ -764,11 +778,12 @@ local function RecordPriceTimeSlot(itemID, minPrice, now)
 	end
 	local isCraftedOut = ns.ItemProducedBy and ns.ItemProducedBy[itemID]
 	local snipes = ns.GetSnipeTargets and ns:GetSnipeTargets()
-	if not isCraftedOut and not (snipes and snipes[itemID]) then
+	if not isCraftedOut and not (snipes and snipes[itemID]) and not IsDemandWatched(itemID, mdb) then
 		return
 	end
 	local slotIdx = GetCurrentTimeSlot()
-	local dedupKey = itemID .. ":" .. slotIdx
+	local marketTag = (mdb == ns.realmDB) and "F:" or "N:"
+	local dedupKey = marketTag .. itemID .. ":" .. slotIdx
 	local tNow = (now and now > 0) and now or (time and time() or 0)
 	if tNow > 0 and (tNow - (lastTimeSlotSampleAt[dedupKey] or 0)) < TIME_SLOT_SAMPLE_COOLDOWN then
 		return
@@ -934,13 +949,13 @@ function ns:GetItemPriceAnalysis(itemID, craftCost)
 		else
 			med = (sortedP[nPts / 2] + sortedP[nPts / 2 + 1]) / 2
 		end
-		local q1 = sortedP[math.max(1, math.floor((nPts + 1) * 0.25))]
-		local q3 = sortedP[math.min(nPts, math.ceil((nPts + 1) * 0.75))]
+		local q1 = sortedP[math.ceil((nPts - 1) * 0.25) + 1]
+		local q3 = sortedP[math.floor((nPts - 1) * 0.75) + 1]
 		local iqr = math.max(q3 - q1, med * 0.08)
-		lowCap = math.max(1, math.max(q1 - 1.5 * iqr, med * 0.65))
-		highCap = math.min(q3 + 1.5 * iqr, med * 1.35)
+		lowCap = math.max(1, q1 - 1.5 * iqr)
+		highCap = q3 + 1.5 * iqr
 		if highCap < lowCap then
-			lowCap, highCap = med * 0.75, med * 1.25
+			lowCap, highCap = math.max(1, med * 0.75), med * 1.25
 		end
 	end
 

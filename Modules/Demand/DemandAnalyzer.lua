@@ -25,6 +25,7 @@ local demandBatchToken = 0
 local autoScanTimer = nil
 local autoScanGen = 0
 local lastDemandScanAt = 0
+local autoFillCache = nil
 
 -- Чужие поиски на АХ (окно Blizzard, Auctionator, другие аддоны-сканеры) перезаписывают тот же
 -- список результатов браузера, что и наш SearchForItemKeys. Пока они идут, автоскан ждёт,
@@ -60,7 +61,8 @@ local function OnForeignAuctionSearch(replacesBrowseResults, isFavorites)
 		return
 	end
 	local now = GetTime and GetTime() or 0
-	local isOwnSnipe = ns.IsSnipeBatchActive and ns:IsSnipeBatchActive()
+	local isOwnSnipe = (ns.IsSnipeQueryActive and ns:IsSnipeQueryActive())
+		or (ns.IsSnipeBatchActive and ns:IsSnipeBatchActive())
 	local isOpenFav = isFavorites and ((now - ahOpenedAt) < 0.5)
 	if not isOwnSnipe and not isOpenFav then
 		lastForeignSearchAt = now
@@ -111,8 +113,19 @@ local function IsAuctionHouseBusy()
 	return false
 end
 
-local function EnsureDemandDB()
-	local mdb = (ns.IsNeutralMarketActive and ns:IsNeutralMarketActive() and ns.GetMarketDB and ns:GetMarketDB()) or ns.realmDB
+local function EnsureDemandDBForMarket(isNeutral)
+	local mdb
+	if isNeutral == true then
+		if not (ns.IsNeutralSeparateDBEnabled and ns:IsNeutralSeparateDBEnabled()) or not ns.realmDB then
+			return nil, nil
+		end
+		ns.realmDB.neutral = ns.realmDB.neutral or { ahStock = {} }
+		mdb = ns.realmDB.neutral
+	elseif isNeutral == false then
+		mdb = ns.realmDB
+	else
+		mdb = (ns.IsNeutralMarketActive and ns:IsNeutralMarketActive() and ns.GetMarketDB and ns:GetMarketDB()) or ns.realmDB
+	end
 	if not mdb then
 		return {}, {}
 	end
@@ -121,24 +134,50 @@ local function EnsureDemandDB()
 	return mdb.demandStats, mdb.demandWatch
 end
 
-local function IsItemPinned(itemID, watch)
-	if watch and type(watch[itemID]) == "table" then
-		return true
+local function EnsureDemandDB()
+	return EnsureDemandDBForMarket(nil)
+end
+
+local function BuildPinnedSet(watch)
+	local pinned = {}
+	if type(watch) == "table" then
+		for itemID, meta in pairs(watch) do
+			if type(itemID) == "number" and type(meta) == "table" then
+				pinned[itemID] = true
+			end
+		end
 	end
-	if ns.charDB and ns.charDB.favorites then
-		for recipeID, isFav in pairs(ns.charDB.favorites) do
+	local function AddFavorites(favs)
+		if type(favs) ~= "table" then
+			return
+		end
+		for recipeID, isFav in pairs(favs) do
 			if isFav == true and type(recipeID) == "number" then
 				local rec = ns.GetRecipeRecord and ns:GetRecipeRecord(recipeID)
-				if rec and rec.outputItemID == itemID then
-					return true
+				local outID = rec and rec.outputItemID
+				if outID and outID > 0 and (not watch or watch[outID] ~= false) then
+					pinned[outID] = true
 				end
 			end
 		end
 	end
-	return false
+	if ns.charDB then
+		AddFavorites(ns.charDB.favorites)
+	end
+	if ns.realmDB and type(ns.realmDB.chars) == "table" then
+		for _, cData in pairs(ns.realmDB.chars) do
+			if type(cData) == "table" then
+				AddFavorites(cData.favorites)
+			end
+		end
+	end
+	return pinned
 end
 
-local function PruneDemandStats(stats)
+local function PruneDemandStats(stats, watch)
+	if type(stats) ~= "table" then
+		return
+	end
 	local count = 0
 	for _ in pairs(stats) do
 		count = count + 1
@@ -146,10 +185,13 @@ local function PruneDemandStats(stats)
 	if count <= MAX_DEMAND_ITEMS then
 		return
 	end
-	local _, watch = EnsureDemandDB()
+	if not watch then
+		_, watch = EnsureDemandDB()
+	end
+	local pinned = BuildPinnedSet(watch)
 	local arr = {}
 	for id, st in pairs(stats) do
-		if not IsItemPinned(id, watch) then
+		if not pinned[id] then
 			arr[#arr + 1] = { id = id, ts = (type(st) == "table" and tonumber(st.lastUpdated)) or 0 }
 		end
 	end
@@ -242,7 +284,7 @@ function ns:SetDemandAutoScanEnabled(enabled)
 end
 
 -- Собирает список отслеживаемых предметов: избранное + ручной список + авто-добор топ профитных рецептов АХ (до 100 шт. в 1 батч)
-function ns:GetDemandTrackedItems()
+function ns:GetDemandTrackedItems(useCachedAuto)
 	local _, watch = EnsureDemandDB()
 	local byItem = {}
 	local list = {}
@@ -293,7 +335,7 @@ function ns:GetDemandTrackedItems()
 		for recipeID, isFav in pairs(self.charDB.favorites) do
 			if isFav == true and type(recipeID) == "number" then
 				local rec = self.GetRecipeRecord and self:GetRecipeRecord(recipeID)
-				if rec and rec.outputItemID and rec.outputItemID > 0 then
+				if rec and rec.outputItemID and rec.outputItemID > 0 and watch[rec.outputItemID] ~= false then
 					AddItem(rec.outputItemID, recipeID, "fav")
 				end
 			end
@@ -304,18 +346,32 @@ function ns:GetDemandTrackedItems()
 	if #list < BATCH_CHUNK_SIZE and self.BuildProfitList then
 		local pMod = self.modules and self.modules.byId and self.modules.byId["profit"]
 		local base = (pMod and pMod.GetFilters and pMod:GetFilters()) or {}
-		local profList = self:BuildProfitList({
-			channel = "ah",
-			sortBy = "profit",
-			profFilter = 0,
-			onlyOwned = false,
-			onlyHot = false,
-			includeAlts = base.includeAlts == true,
-			freshOnly = false,
-			includeTrainer = base.includeTrainer == true,
-			includeVendor = base.includeVendor == true,
-			includeOther = base.includeOther == true,
-		}) or {}
+		local fKey = (base.includeAlts and "1" or "0")
+			.. (base.includeTrainer and "1" or "0")
+			.. (base.includeVendor and "1" or "0")
+			.. (base.includeOther and "1" or "0")
+		local pRev = self.GetPriceRevision and self:GetPriceRevision() or 0
+		local nowT = GetTime and GetTime() or 0
+		local profList
+		if autoFillCache and autoFillCache.watch == watch and autoFillCache.fKey == fKey
+			and (autoFillCache.pRev == pRev or (useCachedAuto and (nowT - (autoFillCache.ts or 0)) < 15))
+		then
+			profList = autoFillCache.list
+		else
+			profList = self:BuildProfitList({
+				channel = "ah",
+				sortBy = "profit",
+				profFilter = 0,
+				onlyOwned = false,
+				onlyHot = false,
+				includeAlts = base.includeAlts == true,
+				freshOnly = false,
+				includeTrainer = base.includeTrainer == true,
+				includeVendor = base.includeVendor == true,
+				includeOther = base.includeOther == true,
+			}) or {}
+			autoFillCache = { watch = watch, fKey = fKey, pRev = pRev, ts = nowT, list = profList }
+		end
 		for _, e in ipairs(profList) do
 			if #list >= BATCH_CHUNK_SIZE then
 				break
@@ -328,6 +384,17 @@ function ns:GetDemandTrackedItems()
 	end
 
 	return list, byItem, counts
+end
+
+function ns:ClearDemandWatchExclusion(itemID)
+	if not (itemID and itemID > 0) then
+		return
+	end
+	local _, watch = EnsureDemandDB()
+	if watch and watch[itemID] == false then
+		watch[itemID] = nil
+		BumpDemandRev()
+	end
 end
 
 function ns:AddDemandWatchItem(itemID, recipeID)
@@ -363,13 +430,9 @@ function ns:AddManualDemandWatchItem(itemInput, explicitItemID)
 		end
 		return true
 	end
-	local recipeID
-	for rID, rec in pairs(self.RecipeData or {}) do
-		if rec and rec.output and rec.output.itemID == itemID then
-			recipeID = rID
-			break
-		end
-	end
+	local recipeID = (self.FindBestLearnedProducer and self:FindBestLearnedProducer(itemID))
+		or (self.ItemProducedBy and self.ItemProducedBy[itemID] and self.ItemProducedBy[itemID][1])
+		or nil
 	self:AddDemandWatchItem(itemID, recipeID)
 	if self.Print then
 		self:Print(string.format(L["DEMAND_ADD_DONE"], label))
@@ -405,9 +468,10 @@ function ns:ImportTopProfitToDemand(limit)
 	filters.channel = "ah"
 	filters.onlyHot = false
 	local list = self.BuildProfitList and self:BuildProfitList(filters) or {}
+	local _, watch = EnsureDemandDB()
 	local added = 0
 	for _, e in ipairs(list) do
-		if e.outItemID and e.outItemID > 0 and (e.profit or 0) > 0 then
+		if e.outItemID and e.outItemID > 0 and (e.profit or 0) > 0 and (not watch or watch[e.outItemID] ~= false) then
 			if self:AddDemandWatchItem(e.outItemID, e.recipeID) then
 				added = added + 1
 				if added >= limit then
@@ -437,6 +501,7 @@ function ns:ClearDemandStats(clearManual)
 			end
 		end
 	end
+	autoFillCache = nil
 	BumpDemandRev()
 	local pMod = self.modules and self.modules.byId and self.modules.byId["profit"]
 	if pMod and pMod.view and pMod.view:IsVisible() and pMod.OnRefresh then
@@ -445,11 +510,14 @@ function ns:ClearDemandStats(clearManual)
 end
 
 -- Запись подтверждённой собственной продажи из ProfitLog (100% достоверный сигнал спроса)
-function ns:RecordDemandOwnSale(itemID, qty)
+function ns:RecordDemandOwnSale(itemID, qty, isNeutralSale)
 	if not IsDemandEnabled() or not (itemID and itemID > 0 and qty and qty > 0) then
 		return
 	end
-	local stats = EnsureDemandDB()
+	local stats, watch = EnsureDemandDBForMarket(isNeutralSale)
+	if not stats then
+		return
+	end
 	local now = time and time() or 0
 	local st = stats[itemID]
 	if type(st) ~= "table" then
@@ -458,7 +526,7 @@ function ns:RecordDemandOwnSale(itemID, qty)
 	end
 	st.ownSoldUnits = (st.ownSoldUnits or 0) + qty
 	st.lastUpdated = now
-	PruneDemandStats(stats)
+	PruneDemandStats(stats, watch)
 	BumpDemandRev()
 end
 
@@ -520,7 +588,7 @@ local function RecordBrowseObservation(itemID, curQty, curPrice, now)
 			st.scans = (st.scans or 0) + 1
 			st.samples = (st.samples or 1) + 1
 			st.elapsedSec = (st.elapsedSec or 0) + dt
-			local undercut = (curQty > 0 and curPrice and st.lastPrice and curPrice < st.lastPrice) or false
+			local undercut = (st.lastQty > 0 and curQty > 0 and curPrice and st.lastPrice and curPrice < st.lastPrice) or false
 			if undercut then
 				st.undercuts = (st.undercuts or 0) + 1
 			end
@@ -559,12 +627,9 @@ local function RecordBrowseObservation(itemID, curQty, curPrice, now)
 	end
 	st.lastQty = curQty
 	st.liveQty = curQty
-	if curPrice then
-		st.lastPrice = curPrice
-	end
+	st.lastPrice = (curQty > 0) and curPrice or nil
 	st.lastTs = now
 	st.lastUpdated = now
-	PruneDemandStats(stats)
 end
 
 -- Оценка ликвидности предмета для бейджей и вкладки «Спрос»
@@ -601,7 +666,7 @@ function ns:GetDemandInfo(itemID)
 	local undercuts = st.undercuts or 0
 	local curQty = (st.liveQty ~= nil) and st.liveQty or st.lastQty
 	local hours = math.max(0.25, elapsedSec / 3600)
-	local rate = (unitsOut + ownSold * 1.5) / hours
+	local rate = (elapsedSec > 0) and ((unitsOut + ownSold * 1.5) / hours) or 0
 
 	local histDrops, histWindows = 0, 0
 	if type(st.history) == "table" then
@@ -696,6 +761,8 @@ local function FinishDemandBatch(aborted)
 				RecordBrowseObservation(itemID, 0, nil, now)
 			end
 		end
+		local stats, watch = EnsureDemandDB()
+		PruneDemandStats(stats, watch)
 		BumpDemandRev()
 	elseif b and b.foreign and not b.silent and ns.Print then
 		ns:Print(L["DEMAND_BUSY_FOREIGN"])
@@ -773,6 +840,7 @@ SendNextDemandChunk = function()
 		end
 	end
 	b.chunkSet = chunkSet
+	b.gotInitialUpdate = false
 	b.awaitingResults = true
 	if not CallOwnAuctionQuery(C_AuctionHouse.SearchForItemKeys, keys, {}) then
 		FinishDemandBatch(true)
@@ -938,6 +1006,7 @@ evFrame:SetScript("OnEvent", function(_, event, arg1)
 		end
 	elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
 		if activeDemandBatch and activeDemandBatch.awaitingResults then
+			activeDemandBatch.gotInitialUpdate = true
 			if C_AuctionHouse and C_AuctionHouse.GetBrowseResults then
 				AbsorbBrowseResults(C_AuctionHouse.GetBrowseResults(), true)
 			end
@@ -945,13 +1014,26 @@ evFrame:SetScript("OnEvent", function(_, event, arg1)
 		else
 			lastExternalBrowseSentAt = -10
 		end
-	elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and activeDemandBatch and activeDemandBatch.awaitingResults and type(arg1) == "table" then
+	elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and activeDemandBatch and activeDemandBatch.awaitingResults and activeDemandBatch.gotInitialUpdate and type(arg1) == "table" then
 		AbsorbBrowseResults(arg1, false)
 		ContinueDemandBatch()
 	end
 end)
 
+function ns:OnNeutralModeChanged()
+	autoFillCache = nil
+	CancelAutoScanTimer()
+	if activeDemandBatch then
+		FinishDemandBatch(true)
+	elseif self:IsDemandAutoScanEnabled() and self.IsAuctionHouseOpen and self.IsAuctionHouseOpen() and not IsNeutralBlocked() then
+		ScheduleInitialDemandScanOnAhOpen()
+	end
+	BumpDemandRev()
+end
+
 function DemandMod:OnEnable()
+	autoFillCache = nil
+	BumpDemandRev()
 	if ns:IsDemandAutoScanEnabled() and ns.IsAuctionHouseOpen and ns.IsAuctionHouseOpen() then
 		ScheduleInitialDemandScanOnAhOpen()
 	end
@@ -962,6 +1044,8 @@ function DemandMod:OnEnable()
 end
 
 function DemandMod:OnDisable()
+	autoFillCache = nil
+	BumpDemandRev()
 	CancelAutoScanTimer()
 	if activeDemandBatch then
 		FinishDemandBatch(true)
