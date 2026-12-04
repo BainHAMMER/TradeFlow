@@ -1039,12 +1039,13 @@ function ProfitMod:CreateView(parent)
 			if button == "MiddleButton" then
 				local chartItem = ((f.subMode == "sniper" or f.subMode == "demand") and e.itemID) or e.outItemID or e.itemID
 				if chartItem and chartItem > 0 and ns.TogglePriceChart then
-					local totalCost = e.craftCost
-						or (e.recipeID and ns.GetRecipeEconomy and (ns:GetRecipeEconomy(e.recipeID)))
-					local cost = totalCost
-					if totalCost and e.recipeID then
-						local rec = ns.GetRecipeRecord and ns:GetRecipeRecord(e.recipeID)
-						cost = math.floor(totalCost / math.max(1, (rec and rec.numMade) or 1) + 0.5)
+					local rec = e.recipeID and ns.GetRecipeRecord and ns:GetRecipeRecord(e.recipeID)
+					local cost = nil
+					if rec and rec.outputItemID == chartItem then
+						local totalCost = e.craftCost or (ns.GetRecipeEconomy and (ns:GetRecipeEconomy(e.recipeID)))
+						if totalCost then
+							cost = math.floor(totalCost / math.max(1, rec.numMade or 1) + 0.5)
+						end
 					end
 					ns:TogglePriceChart(chartItem, cost, self)
 				end
