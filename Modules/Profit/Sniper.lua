@@ -735,6 +735,22 @@ function ns:SetSnipeTargetEnabled(itemID, enabled)
 	self:RefreshSnipeUI()
 end
 
+local function GetFactionSnipeReferencePrice(itemID)
+	if not ((ns.IsNeutralAuctionOpen and ns.IsNeutralAuctionOpen())
+		or (ns.IsNeutralMarketActive and ns:IsNeutralMarketActive()))
+	then
+		return ns:GetSnipeLiveMarketPrice(itemID)
+	end
+	local stock = ns.realmDB and ns.realmDB.ahStock and ns.realmDB.ahStock[itemID]
+	local now = time and time() or 0
+	if stock and stock.price and stock.price > 0 then
+		if not stock.ts or stock.ts <= 0 or now <= 0 or (now - stock.ts) <= MAX_SNIPE_STOCK_AGE then
+			return stock.price
+		end
+	end
+	return ns.GetAuctionPrice and (ns:GetAuctionPrice(itemID, true)) or nil
+end
+
 function ns:AddSnipeTarget(itemID, maxPrice, recipeID, deferSync, isManual)
 	if not itemID or itemID <= 0 or not maxPrice or maxPrice <= 0 then
 		return false
@@ -742,7 +758,7 @@ function ns:AddSnipeTarget(itemID, maxPrice, recipeID, deferSync, isManual)
 	local targets = EnsureSnipeDB()
 	local prev = targets[itemID]
 	local now = time and time() or 0
-	local liveP = self:GetSnipeLiveMarketPrice(itemID)
+	local liveP = GetFactionSnipeReferencePrice(itemID)
 	targets[itemID] = {
 		itemID = itemID,
 		maxPrice = math.max(1, math.floor(maxPrice + 0.5)),
@@ -1036,7 +1052,7 @@ function ns:AddManualSnipeTarget(itemInput, priceInput, explicitItemID)
 			return false
 		end
 	else
-		local curAh = self:GetSnipeLiveMarketPrice(itemID)
+		local curAh = GetFactionSnipeReferencePrice(itemID)
 		if curAh and curAh > 0 then
 			maxPrice = math.max(1, math.floor(curAh * self:GetSnipeDiscountRatio() + 0.5))
 		else
@@ -1242,29 +1258,6 @@ function ns:SetSnipeTargetPrice(itemID, maxPrice, isManual)
 	self:EvaluateSnipeItem(itemID, true)
 	self:RefreshSnipeUI()
 	return true
-end
-
-local function GetFactionSnipeReferencePrice(itemID)
-	if not ((ns.IsNeutralAuctionOpen and ns.IsNeutralAuctionOpen())
-		or (ns.IsNeutralMarketActive and ns:IsNeutralMarketActive()))
-	then
-		return ns:GetSnipeLiveMarketPrice(itemID)
-	end
-	local stock = ns.realmDB and ns.realmDB.ahStock and ns.realmDB.ahStock[itemID]
-	local now = time and time() or 0
-	if stock and stock.price and stock.price > 0 then
-		if not stock.ts or stock.ts <= 0 or now <= 0 or (now - stock.ts) <= MAX_SNIPE_STOCK_AGE then
-			return stock.price
-		end
-	end
-	local api = Auctionator and Auctionator.API and Auctionator.API.v1
-	if api and api.GetAuctionPriceByItemID then
-		local ok, price = pcall(api.GetAuctionPriceByItemID, "TradeFlow", itemID)
-		if ok and type(price) == "number" and price > 0 then
-			return price
-		end
-	end
-	return nil
 end
 
 function ns:ResetSnipeTargetPin(itemID)

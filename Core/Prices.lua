@@ -390,11 +390,11 @@ function ns:GetItemSellPrice(itemID)
 end
 
 -- Возвращает: copper, source ("auctionator" | "tsm" | "neutral"), ageDays
-function ns:GetAuctionPrice(itemID)
+function ns:GetAuctionPrice(itemID, ignoreNeutral)
 	if not itemID or itemID <= 0 then
 		return nil, nil, nil
 	end
-	if self.IsNeutralMarketActive and self:IsNeutralMarketActive() then
+	if not ignoreNeutral and self.IsNeutralMarketActive and self:IsNeutralMarketActive() then
 		local mdb = self.GetMarketDB and self:GetMarketDB()
 		local s = mdb and mdb.ahStock and mdb.ahStock[itemID]
 		if s and type(s.price) == "number" and s.price > 0 then

@@ -1572,7 +1572,7 @@ local function BuildMailSellerSnap()
 				local ok, iType, iName, _, iBid, iBuyout, _, iConsign, _, _, _, iCount = pcall(GetInboxInvoiceInfo, i)
 				if ok then
 					invoiceType, itemName, count = iType, iName, iCount
-					local saleBase = (tonumber(iBuyout) and iBuyout > 0 and iBuyout) or tonumber(iBid) or 0
+					local saleBase = (tonumber(iBid) and iBid > 0 and iBid) or tonumber(iBuyout) or 0
 					if saleBase > 0 and tonumber(iConsign) and iConsign > 0 then
 						isNeutralSale = (iConsign >= saleBase * 0.10)
 					end

@@ -309,13 +309,6 @@ function ns:GetDemandTrackedItems(useCachedAuto)
 		else
 			if sourceKind == "fav" then
 				existing.isFavorite = true
-			elseif sourceKind == "manual" and not existing.isManual then
-				existing.isManual = true
-				if existing.isAuto then
-					existing.isAuto = false
-					counts.auto = math.max(0, counts.auto - 1)
-					counts.manual = counts.manual + 1
-				end
 			end
 			if not existing.recipeID and recipeID then
 				existing.recipeID = recipeID
@@ -351,9 +344,11 @@ function ns:GetDemandTrackedItems(useCachedAuto)
 			.. (base.includeVendor and "1" or "0")
 			.. (base.includeOther and "1" or "0")
 		local pRev = self.GetPriceRevision and self:GetPriceRevision() or 0
+		local profitRev = self.profitCacheRev or 0
 		local nowT = GetTime and GetTime() or 0
 		local profList
 		if autoFillCache and autoFillCache.watch == watch and autoFillCache.fKey == fKey
+			and autoFillCache.profitRev == profitRev
 			and (autoFillCache.pRev == pRev or (useCachedAuto and (nowT - (autoFillCache.ts or 0)) < 15))
 		then
 			profList = autoFillCache.list
@@ -370,7 +365,7 @@ function ns:GetDemandTrackedItems(useCachedAuto)
 				includeVendor = base.includeVendor == true,
 				includeOther = base.includeOther == true,
 			}) or {}
-			autoFillCache = { watch = watch, fKey = fKey, pRev = pRev, ts = nowT, list = profList }
+			autoFillCache = { watch = watch, fKey = fKey, pRev = pRev, profitRev = profitRev, ts = nowT, list = profList }
 		end
 		for _, e in ipairs(profList) do
 			if #list >= BATCH_CHUNK_SIZE then
@@ -744,7 +739,7 @@ function ns:GetDemandInfo(itemID)
 	}
 end
 
-local function FinishDemandBatch(aborted)
+local function FinishDemandBatch(aborted, noReschedule)
 	local b = activeDemandBatch
 	activeDemandBatch = nil
 	if b and b.timeoutTimer and b.timeoutTimer.Cancel then
@@ -771,7 +766,7 @@ local function FinishDemandBatch(aborted)
 	if pMod and pMod.view and pMod.view:IsVisible() and pMod.OnRefresh then
 		pMod:OnRefresh()
 	end
-	if ns:IsDemandAutoScanEnabled() then
+	if not noReschedule and ns:IsDemandAutoScanEnabled() then
 		ScheduleNextDemandAutoScan()
 	end
 end
@@ -1002,7 +997,7 @@ evFrame:SetScript("OnEvent", function(_, event, arg1)
 		lastExternalBrowseSentAt = -10
 		CancelAutoScanTimer()
 		if activeDemandBatch then
-			FinishDemandBatch(true)
+			FinishDemandBatch(true, true)
 		end
 	elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
 		if activeDemandBatch and activeDemandBatch.awaitingResults then
@@ -1048,7 +1043,7 @@ function DemandMod:OnDisable()
 	BumpDemandRev()
 	CancelAutoScanTimer()
 	if activeDemandBatch then
-		FinishDemandBatch(true)
+		FinishDemandBatch(true, true)
 	end
 	local pMod = ns.modules and ns.modules.byId and ns.modules.byId["profit"]
 	if pMod and pMod.view and pMod.view:IsVisible() and pMod.OnRefresh then

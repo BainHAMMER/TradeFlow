@@ -322,6 +322,7 @@ end
 function ns.InvalidateProfitCache()
 	profitCache = {}
 	profitCacheCount = 0
+	ns.profitCacheRev = (ns.profitCacheRev or 0) + 1
 end
 
 -- Возвращает отсортированный список прибыльных рецептов:

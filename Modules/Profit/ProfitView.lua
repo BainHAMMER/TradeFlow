@@ -88,13 +88,13 @@ local function GetAvailableProfFilters(includeAlts)
 	return list
 end
 
-local function FormatChannelTag(src, ageDays)
+local function FormatChannelTag(src, ageDays, skipActiveCut)
 	local key = (src == "vendor" and "PROFIT_SRC_VENDOR")
 		or (src == "disenchant" and "PROFIT_SRC_DE")
 		or (src == "ah" and "PROFIT_SRC_AH")
 		or "SOURCE_UNKNOWN"
 	local label = L[key] or src or ""
-	if ns.FormatCutLabel then
+	if not skipActiveCut and ns.FormatCutLabel then
 		label = ns:FormatCutLabel(label)
 	end
 	if src == "ah" and ageDays and ageDays > 0 then
@@ -203,7 +203,8 @@ function ProfitMod:CreateView(parent)
 	sortBtn:SetScript("OnClick", function(_, button)
 		if ns.db and ns.db.options then
 			local list = (ns.IsModuleEnabled and ns:IsModuleEnabled("demand")) and SORTS or SORTS_NO_DEMAND
-			ns.db.options.profitSort = CycleValue(list, ns.db.options.profitSort or "profit", button == "RightButton" and -1 or 1)
+			local curSort = ProfitMod:GetFilters().sortBy
+			ns.db.options.profitSort = CycleValue(list, curSort, button == "RightButton" and -1 or 1)
 		end
 		f.offset = 0
 		ProfitMod:OnRefresh()
@@ -1038,13 +1039,12 @@ function ProfitMod:CreateView(parent)
 			if button == "MiddleButton" then
 				local chartItem = ((f.subMode == "sniper" or f.subMode == "demand") and e.itemID) or e.outItemID or e.itemID
 				if chartItem and chartItem > 0 and ns.TogglePriceChart then
-					local cost = e.craftCost
-					if not cost and e.recipeID and ns.GetRecipeEconomy then
-						local totalCost = ns:GetRecipeEconomy(e.recipeID)
-						if totalCost then
-							local rec = ns.GetRecipeRecord and ns:GetRecipeRecord(e.recipeID)
-							cost = math.floor(totalCost / math.max(1, (rec and rec.numMade) or 1) + 0.5)
-						end
+					local totalCost = e.craftCost
+						or (e.recipeID and ns.GetRecipeEconomy and (ns:GetRecipeEconomy(e.recipeID)))
+					local cost = totalCost
+					if totalCost and e.recipeID then
+						local rec = ns.GetRecipeRecord and ns:GetRecipeRecord(e.recipeID)
+						cost = math.floor(totalCost / math.max(1, (rec and rec.numMade) or 1) + 0.5)
 					end
 					ns:TogglePriceChart(chartItem, cost, self)
 				end
@@ -1260,7 +1260,7 @@ function ProfitMod:RenderRows()
 				row.profitText:SetText((d.colorHex or "|cff888888") .. (d.label or L["DEMAND_TIER_NONE"]) .. "|r")
 				row.marginText:ClearAllPoints()
 				row.marginText:SetPoint("RIGHT", row.delBtn, "LEFT", -8, -6)
-				if (d.rank or 0) > 0 then
+				if (d.rank or 0) > 0 and (d.elapsedSec or 0) > 0 then
 					row.marginText:SetText(string.format("|cffaaaaaa~%.1f%s|r", d.ratePerHour or 0, L["DEMAND_PER_HOUR"]))
 				else
 					row.marginText:SetText("")
@@ -1327,7 +1327,7 @@ function ProfitMod:RenderRows()
 					end
 					row.title:SetText(string.format("%s%s|r |cffffd100%s|r |cff888888%s|r%s", hex or "|cffffffff", name, cntStr, timeStr, charTag))
 					local costStr = ns.FormatMoney(e.cost) .. (e.usedRealCost and L["PROFIT_LOG_REAL_COST_TAG"] or "")
-					row.sub:SetText(string.format(L["PROFIT_LOG_SUB_FMT"], FormatChannelTag(e.source, nil), costStr, ns.FormatMoney(e.revenue)))
+					row.sub:SetText(string.format(L["PROFIT_LOG_SUB_FMT"], FormatChannelTag(e.source, nil, true), costStr, ns.FormatMoney(e.revenue)))
 					row.profitText:ClearAllPoints()
 					row.profitText:SetPoint("RIGHT", row, "RIGHT", -6, 0)
 					row.profitText:SetText(ns.FormatMoney(e.profit or 0, true))

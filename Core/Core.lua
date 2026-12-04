@@ -258,11 +258,8 @@ local function DetectNeutralAuctioneer()
 			return rate > 10
 		end
 	end
-	local unit = (UnitExists and UnitExists("npc") and "npc")
-		or (UnitExists and UnitExists("target") and "target")
-		or nil
-	if unit and UnitFactionGroup then
-		local npcFaction = UnitFactionGroup(unit)
+	if UnitExists and UnitExists("npc") and UnitFactionGroup then
+		local npcFaction = UnitFactionGroup("npc")
 		local playerFaction = UnitFactionGroup("player")
 		if npcFaction and playerFaction then
 			return npcFaction ~= playerFaction
@@ -1027,12 +1024,14 @@ function ns:HandleItemClick(itemID, recipeID)
 	end
 	local name, _, _, itemLink = self:GetItemDisplay(targetItemID)
 	if IsModifiedClick("CHATLINK") or IsShiftKeyDown() then
-		if self.snipeAddBox and self.snipeAddBox:IsVisible() and self.snipeAddBox:HasFocus() then
+		local targetBox = (self.snipeAddBox and self.snipeAddBox:IsVisible() and self.snipeAddBox:HasFocus() and self.snipeAddBox)
+			or (self.demandAddBox and self.demandAddBox:IsVisible() and self.demandAddBox:HasFocus() and self.demandAddBox)
+		if targetBox then
 			local label = (name and name ~= "" and not name:find("#%d+")) and name or tostring(targetItemID)
-			self.snipeAddBox.pickedItemID = targetItemID
-			self.snipeAddBox:SetText(label)
-			if self.snipeAddBox.SetCursorPosition then
-				self.snipeAddBox:SetCursorPosition(#label)
+			targetBox.pickedItemID = targetItemID
+			targetBox:SetText(label)
+			if targetBox.SetCursorPosition then
+				targetBox:SetCursorPosition(#label)
 			end
 			return true
 		end
