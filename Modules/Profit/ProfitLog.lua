@@ -161,6 +161,8 @@ local function ScanOwnedAuctionsPending()
 		return
 	end
 	local soldStatus = (Enum and Enum.AuctionStatus and Enum.AuctionStatus.Sold) or 1
+	local isNeutral = ns.IsNeutralAuctionOpen and ns.IsNeutralAuctionOpen()
+	local keepRatio = isNeutral and 0.85 or 0.95
 	local activeGross, activeNet, activeCount = 0, 0, 0
 	local ahSoldGross, ahSoldNet, ahSoldCount = 0, 0, 0
 	local n = C_AuctionHouse.GetNumOwnedAuctions() or 0
@@ -174,26 +176,31 @@ local function ScanOwnedAuctionsPending()
 				-- Для проданных лотов (status == Sold) buyoutAmount в GetOwnedAuctionInfo уже равен полной сумме лота,
 				-- а не цене за 1 шт. (в отличие от активных commodity-лотов).
 				local gross = amt
-				local net = math.floor(gross * 0.95 + 0.5)
+				local net = math.floor(gross * keepRatio + 0.5)
 				ahSoldGross = ahSoldGross + gross
 				ahSoldNet = ahSoldNet + net
 				ahSoldCount = ahSoldCount + 1
 			else
 				local gross = amt * qty
-				local net = math.floor(gross * 0.95 + 0.5)
+				local net = math.floor(gross * keepRatio + 0.5)
 				activeGross = activeGross + gross
 				activeNet = activeNet + net
 				activeCount = activeCount + 1
 			end
 		end
 	end
-	entry.activeGross = activeGross
-	entry.activeNet = activeNet
-	entry.activeCount = activeCount
-	entry.ahSoldGross = ahSoldGross
-	entry.ahSoldNet = ahSoldNet
-	entry.ahSoldCount = ahSoldCount
-	entry.ahTs = time and time() or 0
+	local dst = entry
+	if isNeutral then
+		entry.neutral = entry.neutral or {}
+		dst = entry.neutral
+	end
+	dst.activeGross = activeGross
+	dst.activeNet = activeNet
+	dst.activeCount = activeCount
+	dst.ahSoldGross = ahSoldGross
+	dst.ahSoldNet = ahSoldNet
+	dst.ahSoldCount = ahSoldCount
+	dst.ahTs = time and time() or 0
 	RefreshProfitLogUI()
 end
 
@@ -229,6 +236,22 @@ function ns:GetPendingAhGoldSummary()
 				and not (mailTs > ahTs and (mailTs - ahTs) >= 3600)
 			local sAhNet = ahTransitStillValid and math.max(0, tonumber(e.ahSoldNet) or 0) or 0
 			local sAhCnt = ahTransitStillValid and math.max(0, tonumber(e.ahSoldCount) or 0) or 0
+			if type(e.neutral) == "table" then
+				local ne = e.neutral
+				local nAhTs = tonumber(ne.ahTs) or 0
+				if now == 0 or nAhTs == 0 or (now - nAhTs) < 172800 then
+					aGross = aGross + math.max(0, tonumber(ne.activeGross) or 0)
+					aNet = aNet + math.max(0, tonumber(ne.activeNet) or 0)
+					aCnt = aCnt + math.max(0, tonumber(ne.activeCount) or 0)
+				end
+				local nTransitValid = (nAhTs > 0)
+					and (now == 0 or (now - nAhTs) < 4200)
+					and not (mailTs > nAhTs and (mailTs - nAhTs) >= 3600)
+				if nTransitValid then
+					sAhNet = sAhNet + math.max(0, tonumber(ne.ahSoldNet) or 0)
+					sAhCnt = sAhCnt + math.max(0, tonumber(ne.ahSoldCount) or 0)
+				end
+			end
 			local charSoldNet = mNet + sAhNet
 			local charSoldCnt = mCnt + sAhCnt
 
@@ -1544,11 +1567,15 @@ local function BuildMailSellerSnap()
 	for i = 1, n do
 		local _, _, _, subject, money = GetInboxHeaderInfo(i)
 		if money and money > 0 then
-			local invoiceType, itemName, count
+			local invoiceType, itemName, count, isNeutralSale
 			if GetInboxInvoiceInfo then
-				local ok, iType, iName, _, _, _, _, _, _, _, _, iCount = pcall(GetInboxInvoiceInfo, i)
+				local ok, iType, iName, _, iBid, iBuyout, _, iConsign, _, _, _, iCount = pcall(GetInboxInvoiceInfo, i)
 				if ok then
 					invoiceType, itemName, count = iType, iName, iCount
+					local saleBase = (tonumber(iBid) and iBid > 0 and iBid) or tonumber(iBuyout) or 0
+					if saleBase > 0 and tonumber(iConsign) and iConsign > 0 then
+						isNeutralSale = (iConsign >= saleBase * 0.10)
+					end
 				end
 			end
 			if (not itemName or itemName == "") and subjPat and type(subject) == "string" then
@@ -1564,11 +1591,12 @@ local function BuildMailSellerSnap()
 				if itemID then
 					local rawCount = tonumber(count)
 					local qty = math.max(1, (rawCount and rawCount > 0 and rawCount) or suffixQty or 1)
-					local key = (subject or "") .. "|" .. itemID .. "|" .. money
+					local mTag = (isNeutralSale == true and "N") or (isNeutralSale == false and "F") or ""
+					local key = (subject or "") .. "|" .. itemID .. "|" .. money .. "|" .. mTag
 					counts[key] = (counts[key] or 0) + 1
 					local entry = entries[key]
 					if not entry then
-						entries[key] = { itemID = itemID, count = qty, money = money }
+						entries[key] = { itemID = itemID, count = qty, money = money, isNeutral = isNeutralSale }
 					elseif qty > entry.count then
 						entry.count = qty
 					end
@@ -1619,6 +1647,9 @@ local function FlushPendingMailSales(now)
 		local earned = math.min(entry.money, pendingMailMoney.amount)
 		if earned > 0 then
 			ns:RecordCashflowIncome("ah_sell", entry.itemID, entry.count, earned)
+			if ns.RecordDemandOwnSale and entry.itemID and entry.count then
+				ns:RecordDemandOwnSale(entry.itemID, entry.count, entry.isNeutral)
+			end
 			DecrementCraftedItem(entry.itemID, entry.count)
 			pendingMailMoney.amount = math.max(0, pendingMailMoney.amount - earned)
 			local craftedItems = EnsureCraftedItemsDB()
@@ -1688,6 +1719,7 @@ local function CheckMailSellerUpdate(now)
 							itemID = info.itemID,
 							count = info.count,
 							money = info.money,
+							isNeutral = info.isNeutral,
 							ts = now,
 						}
 					end

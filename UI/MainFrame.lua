@@ -2024,7 +2024,8 @@ function ns:UpdateEconBox(d, e)
 			local v = e.alts and e.alts[src]
 			if v then
 				anyOutput = true
-				Add(L[OUTPUT_LABEL_KEYS[src]], ns.FormatMoney(v), src ~= e.outSource)
+				local lbl = self.FormatCutLabel and self:FormatCutLabel(L[OUTPUT_LABEL_KEYS[src]]) or L[OUTPUT_LABEL_KEYS[src]]
+				Add(lbl, ns.FormatMoney(v), src ~= e.outSource)
 			end
 		end
 		if not anyOutput then
@@ -2126,7 +2127,7 @@ function ns:UpdateDisenchantBlock(d, outItemID, numReagents)
 	b:SetHeight(14 + shown * 16 + 16)
 	b.totalLabel:ClearAllPoints()
 	b.totalLabel:SetPoint("TOPLEFT", b, "TOPLEFT", 25, totalTop)
-	b.totalLabel:SetText(L["DE_AVG_LABEL"])
+	b.totalLabel:SetText(self.FormatCutLabel and self:FormatCutLabel(L["DE_AVG_LABEL"]) or L["DE_AVG_LABEL"])
 	b.totalValue:ClearAllPoints()
 	b.totalValue:SetPoint("TOPRIGHT", b, "TOPRIGHT", -4, totalTop)
 	b.totalValue:SetText(deNet and ns.FormatMoney(deNet) or "|cff888888-|r")
@@ -2525,6 +2526,7 @@ function ns:ToggleSettingsFrame()
 			{ key = "tooltipExtraInfo",    label = L["OPT_TOOLTIP_EXTRA"],     tip = L["OPT_TOOLTIP_EXTRA_TIP"],  defaultTrue = false, invalidatePrices = false },
 			{ key = "groupByCategory",     label = L["GROUP_BY_CATEGORY"],     tip = L["OPT_GROUP_CAT_TIP"],      defaultTrue = false, invalidatePrices = false },
 			{ key = "checkAuctionStock",   label = L["OPT_AH_STOCK"],          tip = L["OPT_AH_STOCK_TIP"],       defaultTrue = false, invalidatePrices = false },
+			{ key = "neutralSeparateDB",   label = L["OPT_NEUTRAL_DB"],        tip = L["OPT_NEUTRAL_DB_TIP"],     defaultTrue = false, invalidatePrices = true },
 		}
 		for _, mSpec in ipairs((self.GetModuleSettingsSpecs and self:GetModuleSettingsSpecs()) or {}) do
 			opts[#opts + 1] = mSpec
@@ -2551,7 +2553,17 @@ function ns:ToggleSettingsFrame()
 						ns:SetModuleEnabled(o.moduleId, checked)
 					else
 						ns.db.options[o.key] = checked
-						if o.key == "autoSubcrafts" and checked and ns.ReconcileQueueSubcrafts then
+						if o.key == "neutralSeparateDB" then
+							ns._neutralMarketSession = checked and (ns.IsNeutralAuctionOpen and ns.IsNeutralAuctionOpen()) or false
+							if ns.OnNeutralModeChanged then
+								ns:OnNeutralModeChanged()
+							elseif ns.BumpDemandRev then
+								ns:BumpDemandRev()
+							end
+							if ns.EvaluateAllSnipes then
+								ns:EvaluateAllSnipes(true)
+							end
+						elseif o.key == "autoSubcrafts" and checked and ns.ReconcileQueueSubcrafts then
 							if ns:ReconcileQueueSubcrafts() and ns.OnQueueUpdated then
 								ns:OnQueueUpdated(true)
 							end

@@ -218,11 +218,153 @@ function ns.Utf8Lower(str)
 	return (str:lower():gsub("\208[\129\144-\175]", UTF8_CYR_LOWER))
 end
 
--- Общие проверки API и слотов торговца
+-- Общие проверки API, нейтрального АХ и слотов торговца
 function ns.IsAuctionHouseOpen()
-	return (AuctionHouseFrame and AuctionHouseFrame:IsShown())
+	return ns._ahEventOpen == true
+		or (AuctionHouseFrame and AuctionHouseFrame:IsShown())
 		or (AuctionFrame and AuctionFrame:IsShown())
 end
+
+local NEUTRAL_AH_MAP_IDS = {
+	[1434] = true, [50] = true, [210] = true, -- Тернистая долина / Пиратская Бухта
+	[1446] = true, [71] = true,               -- Танарис / Прибамбасск
+	[1452] = true, [83] = true,               -- Зимние Ключи / Круговзор
+}
+
+local function IsPlayerInNeutralAhZone()
+	if not (C_Map and C_Map.GetBestMapForUnit) then
+		return false
+	end
+	local mapID = C_Map.GetBestMapForUnit("player")
+	if not mapID then
+		return false
+	end
+	if NEUTRAL_AH_MAP_IDS[mapID] then
+		return true
+	end
+	if C_Map.GetMapInfo then
+		local info = C_Map.GetMapInfo(mapID)
+		if info and info.parentMapID and NEUTRAL_AH_MAP_IDS[info.parentMapID] then
+			return true
+		end
+	end
+	return false
+end
+
+local function DetectNeutralAuctioneer()
+	if GetAuctionHouseDepositRate then
+		local ok, rate = pcall(GetAuctionHouseDepositRate)
+		if ok and type(rate) == "number" and rate > 0 then
+			return rate > 10
+		end
+	end
+	if UnitExists and UnitExists("npc") and UnitFactionGroup then
+		local npcFaction = UnitFactionGroup("npc")
+		local playerFaction = UnitFactionGroup("player")
+		if npcFaction and playerFaction then
+			return npcFaction ~= playerFaction
+		end
+	end
+	return IsPlayerInNeutralAhZone()
+end
+
+ns._tempNeutralMarket = { ahStock = {}, isTempNeutral = true }
+
+function ns.IsNeutralAuctionOpen()
+	return ns._neutralAhOpen == true
+end
+
+function ns:IsNeutralSeparateDBEnabled()
+	return self.db and self.db.options and self.db.options.neutralSeparateDB == true
+end
+
+function ns:IsNeutralMarketActive()
+	return self:IsNeutralSeparateDBEnabled() and (ns.IsNeutralAuctionOpen() or self._neutralMarketSession == true)
+end
+
+function ns:GetActiveAuctionCut()
+	return self:IsNeutralMarketActive() and 0.15 or 0.05
+end
+
+function ns:FormatCutLabel(text)
+	if type(text) ~= "string" then
+		return text
+	end
+	local pct = math.floor((self:GetActiveAuctionCut() or 0.05) * 100 + 0.5)
+	if pct == 5 then
+		return text
+	end
+	return (text:gsub("%-5%%", "-" .. pct .. "%%"))
+end
+
+function ns:GetMarketDB()
+	if not self.realmDB then
+		return nil
+	end
+	if self:IsNeutralMarketActive() then
+		self.realmDB.neutral = self.realmDB.neutral or { ahStock = {} }
+		return self.realmDB.neutral
+	end
+	if ns.IsNeutralAuctionOpen() then
+		return ns._tempNeutralMarket
+	end
+	return self.realmDB
+end
+
+local neutralAhFrame = CreateFrame("Frame")
+for _, ev in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD" }) do
+	pcall(neutralAhFrame.RegisterEvent, neutralAhFrame, ev)
+end
+neutralAhFrame:SetScript("OnEvent", function(_, event)
+	if event == "AUCTION_HOUSE_SHOW" then
+		local prevMarket = ns:GetMarketDB()
+		wipe(ns._tempNeutralMarket.ahStock)
+		ns._ahEventOpen = true
+		ns._neutralAhOpen = DetectNeutralAuctioneer()
+		ns._neutralMarketSession = ns._neutralAhOpen and ns:IsNeutralSeparateDBEnabled()
+		if ns:GetMarketDB() ~= prevMarket then
+			if ns.BumpDemandRev then
+				ns:BumpDemandRev()
+			end
+			if ns.EvaluateAllSnipes then
+				ns:EvaluateAllSnipes(true)
+			end
+			if ns.InvalidatePrices then
+				ns:InvalidatePrices()
+			end
+		end
+	elseif event == "AUCTION_HOUSE_CLOSED" then
+		local hadTemp = ns._neutralAhOpen and not ns:IsNeutralSeparateDBEnabled()
+		ns._ahEventOpen = false
+		ns._neutralAhOpen = false
+		wipe(ns._tempNeutralMarket.ahStock)
+		if hadTemp then
+			if ns.EvaluateAllSnipes then
+				ns:EvaluateAllSnipes(true)
+			end
+			if ns.InvalidatePrices then
+				ns:InvalidatePrices()
+			end
+		end
+	elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+		if event == "PLAYER_ENTERING_WORLD" then
+			ns._ahEventOpen = false
+			ns._neutralAhOpen = false
+		end
+		if ns._neutralMarketSession and not ns._neutralAhOpen and not IsPlayerInNeutralAhZone() then
+			ns._neutralMarketSession = false
+			if ns.BumpDemandRev then
+				ns:BumpDemandRev()
+			end
+			if ns.EvaluateAllSnipes then
+				ns:EvaluateAllSnipes(true)
+			end
+			if ns.InvalidatePrices then
+				ns:InvalidatePrices()
+			end
+		end
+	end
+end)
 
 function ns.HasAuctionator()
 	return Auctionator and Auctionator.API and Auctionator.API.v1
@@ -761,6 +903,16 @@ function ns:ShowItemTooltip(owner, itemID, extraLinesFn)
 		extraLinesFn(GameTooltip)
 	end
 	GameTooltip:AddLine(" ")
+	local dInfo = itemID and itemID > 0 and self.GetDemandInfo and self:GetDemandInfo(itemID)
+	if dInfo and (dInfo.rank or 0) > 0 then
+		GameTooltip:AddLine(string.format(
+			L["DEMAND_TOOLTIP_FMT"],
+			dInfo.colorHex or "|cffffffff",
+			dInfo.label or "",
+			dInfo.ratePerHour or 0,
+			dInfo.scans or 0
+		), 0.9, 0.9, 0.9, true)
+	end
 	GameTooltip:AddLine(L["SHIFT_CLICK_HINT"], 0.55, 0.75, 1.0, true)
 	GameTooltip:Show()
 end
@@ -822,7 +974,7 @@ function ns:ShowRecipeTooltip(owner, recipeID)
 				or (outSource == "disenchant" and L["OUTPUT_VALUE_DE"])
 				or (outSource == "vendor" and L["OUTPUT_VALUE_VENDOR"])
 				or L["OUTPUT_VALUE"]
-			GameTooltip:AddDoubleLine(outLabel, ns.FormatMoney(outVal), 0.8, 0.8, 0.8, 1, 1, 1)
+			GameTooltip:AddDoubleLine(self:FormatCutLabel(outLabel), ns.FormatMoney(outVal), 0.8, 0.8, 0.8, 1, 1, 1)
 		end
 		if profit then
 			GameTooltip:AddDoubleLine(L["NET_PROFIT"], ns.FormatMoney(profit, true), 0.8, 0.8, 0.8, 1, 1, 1)
@@ -845,6 +997,16 @@ function ns:ShowRecipeTooltip(owner, recipeID)
 			GameTooltip:AddLine(string.format(L["RECIPE_BASE_COOLDOWN_TIP"], ns.FormatCooldown(baseCd)), 1.0, 0.78, 0.30, true)
 		end
 	end
+	local dInfo = outItemID and outItemID > 0 and self.GetDemandInfo and self:GetDemandInfo(outItemID)
+	if dInfo and (dInfo.rank or 0) > 0 then
+		GameTooltip:AddLine(string.format(
+			L["DEMAND_TOOLTIP_FMT"],
+			dInfo.colorHex or "|cffffffff",
+			dInfo.label or "",
+			dInfo.ratePerHour or 0,
+			dInfo.scans or 0
+		), 0.9, 0.9, 0.9, true)
+	end
 	GameTooltip:AddLine(L["SHIFT_CLICK_HINT"], 0.55, 0.75, 1.0, true)
 	GameTooltip:AddLine(L["FAVORITE_RCLICK_HINT"], 0.65, 0.90, 0.65, true)
 	GameTooltip:Show()
@@ -862,12 +1024,14 @@ function ns:HandleItemClick(itemID, recipeID)
 	end
 	local name, _, _, itemLink = self:GetItemDisplay(targetItemID)
 	if IsModifiedClick("CHATLINK") or IsShiftKeyDown() then
-		if self.snipeAddBox and self.snipeAddBox:IsVisible() and self.snipeAddBox:HasFocus() then
+		local targetBox = (self.snipeAddBox and self.snipeAddBox:IsVisible() and self.snipeAddBox:HasFocus() and self.snipeAddBox)
+			or (self.demandAddBox and self.demandAddBox:IsVisible() and self.demandAddBox:HasFocus() and self.demandAddBox)
+		if targetBox then
 			local label = (name and name ~= "" and not name:find("#%d+")) and name or tostring(targetItemID)
-			self.snipeAddBox.pickedItemID = targetItemID
-			self.snipeAddBox:SetText(label)
-			if self.snipeAddBox.SetCursorPosition then
-				self.snipeAddBox:SetCursorPosition(#label)
+			targetBox.pickedItemID = targetItemID
+			targetBox:SetText(label)
+			if targetBox.SetCursorPosition then
+				targetBox:SetCursorPosition(#label)
 			end
 			return true
 		end
@@ -1246,6 +1410,9 @@ function ns:ToggleRecipeFavorite(recipeID)
 
 	local sent = false
 	local rec = self:GetRecipeRecord(recipeID)
+	if newFav and rec and rec.outputItemID and self.ClearDemandWatchExclusion then
+		self:ClearDemandWatchExclusion(rec.outputItemID)
+	end
 	local activeSL = self.GetActiveClientSkillLine and self:GetActiveClientSkillLine() or nil
 	if C_TradeSkillUI and C_TradeSkillUI.SetRecipeFavorite and (not rec or not rec.skillLine or activeSL == rec.skillLine) then
 		local canFav = true
@@ -2211,6 +2378,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
 			snipeAutoReprice = true,
 			snipeDiscountPct = 20,
 			snipeLimitByQueue = false,
+			neutralSeparateDB = false,
 			uiScale = 1.0,
 			leftCollapsed = false,
 			windowMinimized = false,
