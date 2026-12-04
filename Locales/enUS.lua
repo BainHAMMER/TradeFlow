@@ -49,7 +49,7 @@ ns.Locales.en = {
 	["OPT_DEDUCT_VENDOR_TIP"] = "Subtract guaranteed vendor sell price when calculating craft cost, leveling routes, and profit.",
 	["OPT_AUTO_SUBCRAFTS_TIP"] = "Automatically queue learned intermediate subcrafts (and insert them when raw materials appear in bags).",
 	["OPT_INCLUDE_ALTS"] = "Include alts",
-	["OPT_INCLUDE_ALTS_TIP"] = "Show alts' recipes in the Profit tab and alts' reagent counts in the Shopping List.",
+	["OPT_INCLUDE_ALTS_TIP"] = "Show alts' recipes in the Profit tab, alts' reagent counts in the Shopping List, and alts' entries and pending AH gold in the Profit Log.",
 	-- Price History Chart
 	["CHART_BTN"] = "Price Chart",
 	["CHART_BTN_TIP"] = "Show Auction House price history for the crafted item (Auctionator + time-of-day stats).",

@@ -1523,8 +1523,9 @@ function ProfitMod:OnRefresh()
 	local targets = ns.GetSnipeTargetList and ns:GetSnipeTargetList() or {}
 	f.subSniperBtn:SetText(string.format(L["PROFIT_SUBTAB_SNIPER"], #targets))
 	local logMode = ns.GetProfitLogMode and ns:GetProfitLogMode() or "craft"
-	local activeLog = (ns.realmDB and ((logMode == "cashflow") and ns.realmDB.cashflowLog or ns.realmDB.profitLog)) or {}
-	f.subLogBtn:SetText(string.format(L["PROFIT_SUBTAB_LOG"], #activeLog))
+	local logCount = (ns.GetProfitLogCount and ns:GetProfitLogCount(logMode))
+		or #((ns.realmDB and ((logMode == "cashflow") and ns.realmDB.cashflowLog or ns.realmDB.profitLog)) or {})
+	f.subLogBtn:SetText(string.format(L["PROFIT_SUBTAB_LOG"], logCount))
 
 	local demandEnabled = ns.IsModuleEnabled and ns:IsModuleEnabled("demand")
 	local demandTracked, demandCounts
