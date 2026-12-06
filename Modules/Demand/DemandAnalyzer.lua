@@ -916,6 +916,16 @@ function ns:RunDemandScan(silent)
 		end
 		return false
 	end
+	local liveNeutral = (self.IsNeutralAuctionOpen and self.IsNeutralAuctionOpen() == true) or false
+	local viewNeutral = (self.IsNeutralMarketActive and self:IsNeutralMarketActive() == true) or false
+	if liveNeutral ~= viewNeutral then
+		if silent then
+			return false
+		end
+		if self.SetNeutralMarketView then
+			self:SetNeutralMarketView(liveNeutral)
+		end
+	end
 	if self.IsSnipeBatchActive and self:IsSnipeBatchActive() then
 		if not silent and self.Print then
 			self:Print(L["DEMAND_BUSY_SNIPER"])

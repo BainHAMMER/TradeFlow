@@ -772,7 +772,7 @@ local function GetCurrentTimeSlot()
 end
 
 local function RecordPriceTimeSlot(itemID, minPrice, now)
-	local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+	local mdb = ns.GetLiveAuctionMarketDB and ns:GetLiveAuctionMarketDB() or ns.realmDB
 	if not (mdb and not mdb.isTempNeutral and itemID and itemID > 0 and minPrice and minPrice > 0) then
 		return
 	end
@@ -1069,11 +1069,11 @@ function ns:GetItemPriceAnalysis(itemID, craftCost)
 end
 
 local function RecordAuctionStock(itemID, minPrice, qtyAtMin, totalQty, tiers, isAggregate)
-	local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+	local mdb = ns.GetLiveAuctionMarketDB and ns:GetLiveAuctionMarketDB() or ns.realmDB
 	if not (mdb and itemID and itemID > 0 and minPrice and minPrice > 0) then
 		return
 	end
-	if not IsTrackedAhItem(itemID) then
+	if not IsTrackedAhItem(itemID, mdb) then
 		return
 	end
 	mdb.ahStock = mdb.ahStock or {}
@@ -1199,7 +1199,7 @@ local function ProcessBrowseResults(results)
 			end
 		end
 	end
-	local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+	local mdb = ns.GetLiveAuctionMarketDB and ns:GetLiveAuctionMarketDB() or ns.realmDB
 	local activeStock = mdb and mdb.ahStock
 	local updatedAny = false
 	for itemID, agg in pairs(byItem) do
@@ -1259,7 +1259,7 @@ priceFrame:SetScript("OnEvent", function(_, event, arg1)
 						if minP and total > 0 then
 							-- Сводный скан Auctionator (ProcessScan) часто отдаёт 1 запись со всем остатком по minPrice
 							local isAgg = (#tiers <= 1)
-							local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+							local mdb = ns.GetLiveAuctionMarketDB and ns:GetLiveAuctionMarketDB() or ns.realmDB
 							local prev = mdb and mdb.ahStock and mdb.ahStock[itemID]
 							local keepDetailed = isAgg and prev and not prev.isAggregate and prev.tiers and #prev.tiers >= 1 and (now - (prev.ts or 0)) <= 120
 							if not keepDetailed then
@@ -1290,7 +1290,7 @@ priceFrame:SetScript("OnEvent", function(_, event, arg1)
 				SchedulePriceInvalidation()
 			end
 		elseif itemID then
-			local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+			local mdb = ns.GetLiveAuctionMarketDB and ns:GetLiveAuctionMarketDB() or ns.realmDB
 			if mdb and mdb.ahStock and mdb.ahStock[itemID] then
 				mdb.ahStock[itemID] = nil
 				local snipes = ns.GetSnipeTargets and ns:GetSnipeTargets()

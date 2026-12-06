@@ -279,7 +279,7 @@ function ns:IsNeutralSeparateDBEnabled()
 end
 
 function ns:IsNeutralMarketActive()
-	return self:IsNeutralSeparateDBEnabled() and (ns.IsNeutralAuctionOpen() or self._neutralMarketSession == true)
+	return self:IsNeutralSeparateDBEnabled() and self._neutralMarketSession == true
 end
 
 function ns:GetActiveAuctionCut()
@@ -305,10 +305,56 @@ function ns:GetMarketDB()
 		self.realmDB.neutral = self.realmDB.neutral or { ahStock = {} }
 		return self.realmDB.neutral
 	end
-	if ns.IsNeutralAuctionOpen() then
+	if ns.IsNeutralAuctionOpen() and not self:IsNeutralSeparateDBEnabled() then
 		return ns._tempNeutralMarket
 	end
 	return self.realmDB
+end
+
+-- База для ЗАПИСИ живых данных с открытого аукциона: всегда соответствует
+-- физически открытому аукционисту (не смешивает фракционный и нейтральный АХ,
+-- даже если в шапке вручную открыт просмотр другой базы).
+function ns:GetLiveAuctionMarketDB()
+	if not self.realmDB then
+		return nil
+	end
+	if ns.IsNeutralAuctionOpen() then
+		if self:IsNeutralSeparateDBEnabled() then
+			self.realmDB.neutral = self.realmDB.neutral or { ahStock = {} }
+			return self.realmDB.neutral
+		end
+		return ns._tempNeutralMarket
+	end
+	return self.realmDB
+end
+
+function ns:SetNeutralMarketView(active)
+	local want = (active == true) and self:IsNeutralSeparateDBEnabled() or false
+	local changed = ((self._neutralMarketSession == true) ~= want)
+	self._neutralMarketSession = want
+	if changed then
+		if self.OnNeutralModeChanged then
+			self:OnNeutralModeChanged()
+		elseif self.BumpDemandRev then
+			self:BumpDemandRev()
+		end
+		if self.EvaluateAllSnipes then
+			self:EvaluateAllSnipes(true)
+		end
+		if self.InvalidatePrices then
+			self:InvalidatePrices()
+		end
+	end
+	if self.RefreshNeutralMarketButton then
+		self:RefreshNeutralMarketButton()
+	end
+end
+
+function ns:ToggleNeutralMarketView()
+	if not self:IsNeutralSeparateDBEnabled() then
+		return
+	end
+	self:SetNeutralMarketView(not self:IsNeutralMarketActive())
 end
 
 local neutralAhFrame = CreateFrame("Frame")
@@ -333,6 +379,9 @@ neutralAhFrame:SetScript("OnEvent", function(_, event)
 				ns:InvalidatePrices()
 			end
 		end
+		if ns.RefreshNeutralMarketButton then
+			ns:RefreshNeutralMarketButton()
+		end
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		local hadTemp = ns._neutralAhOpen and not ns:IsNeutralSeparateDBEnabled()
 		ns._ahEventOpen = false
@@ -345,6 +394,9 @@ neutralAhFrame:SetScript("OnEvent", function(_, event)
 			if ns.InvalidatePrices then
 				ns:InvalidatePrices()
 			end
+		end
+		if ns.RefreshNeutralMarketButton then
+			ns:RefreshNeutralMarketButton()
 		end
 	elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
 		if event == "PLAYER_ENTERING_WORLD" then
@@ -362,6 +414,9 @@ neutralAhFrame:SetScript("OnEvent", function(_, event)
 			if ns.InvalidatePrices then
 				ns:InvalidatePrices()
 			end
+		end
+		if ns.RefreshNeutralMarketButton then
+			ns:RefreshNeutralMarketButton()
 		end
 	end
 end)
