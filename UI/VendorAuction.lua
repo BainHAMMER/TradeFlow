@@ -693,8 +693,8 @@ local function CollectBankMatches()
 	local shopping = ns:GetShoppingList()
 	local needByItem = {}
 	for _, item in ipairs(shopping) do
-		if item.missing > 0 and item.inBank > 0 then
-			needByItem[item.itemID] = math.min(item.missing, item.inBank)
+		if item.missing > 0 then
+			needByItem[item.itemID] = item.missing
 		end
 	end
 	if not next(needByItem) then
@@ -868,6 +868,9 @@ function ns:WithdrawBankShoppingList()
 	if self.bankWithdrawJob then
 		return
 	end
+	if self.ScanBagsNow then
+		self:ScanBagsNow(true)
+	end
 	local matches = CollectBankMatches()
 	if #matches == 0 then
 		return
@@ -892,17 +895,23 @@ function ns:WithdrawBankShoppingList()
 		order = {},
 		beforeBags = {},
 		expectedByItem = {},
+		remainingByItem = {},
 		slotQueue = {},
 		reservedSlots = {},
 		steps = 0,
+		maxSteps = 100,
 	}
+	local fullSlots = {}
+	local splitSlots = {}
 	for _, m in ipairs(matches) do
 		job.order[#job.order + 1] = m.itemID
 		job.beforeBags[m.itemID] = self:GetBagCount(m.itemID)
-		job.expectedByItem[m.itemID] = m.totalTake or m.need or 1
+		local totalTake = m.totalTake or m.need or 1
+		job.expectedByItem[m.itemID] = totalTake
+		job.remainingByItem[m.itemID] = totalTake
 		for _, s in ipairs(m.slots or {}) do
 			if not bankSet or bankSet[s.bag] then
-				job.slotQueue[#job.slotQueue + 1] = {
+				local entry = {
 					itemID = m.itemID,
 					bag = s.bag,
 					slot = s.slot,
@@ -910,12 +919,25 @@ function ns:WithdrawBankShoppingList()
 					take = s.take or s.count,
 					retries = 0,
 				}
+				if entry.take < entry.count then
+					splitSlots[#splitSlots + 1] = entry
+				else
+					fullSlots[#fullSlots + 1] = entry
+				end
 			end
 		end
+	end
+	-- Сначала забираем все целые стаки (UseContainerItem без курсора), затем дробим остатки (SplitContainerItem)
+	for _, entry in ipairs(fullSlots) do
+		job.slotQueue[#job.slotQueue + 1] = entry
+	end
+	for _, entry in ipairs(splitSlots) do
+		job.slotQueue[#job.slotQueue + 1] = entry
 	end
 	if #job.slotQueue == 0 then
 		return
 	end
+	job.maxSteps = math.max(100, #job.slotQueue * 3)
 	self.bankWithdrawJob = job
 	if bankBar and bankBar.btn then
 		bankBar.btn:SetEnabled(false)
@@ -925,7 +947,7 @@ function ns:WithdrawBankShoppingList()
 		if ns.bankWithdrawJob ~= job then
 			return
 		end
-		if not (BankFrame and BankFrame:IsShown()) or #job.slotQueue == 0 or job.steps >= 45 then
+		if not (BankFrame and BankFrame:IsShown()) or #job.slotQueue == 0 or job.steps >= job.maxSteps then
 			FinishBankWithdraw(job)
 			return
 		end
@@ -942,6 +964,15 @@ function ns:WithdrawBankShoppingList()
 		local s = table.remove(job.slotQueue, 1)
 		if not s then
 			FinishBankWithdraw(job)
+			return
+		end
+		local remNeed = job.remainingByItem[s.itemID] or 0
+		if remNeed <= 0 then
+			if #job.slotQueue > 0 and C_Timer and C_Timer.After then
+				C_Timer.After(0.05, StepNext)
+			else
+				FinishBankWithdraw(job)
+			end
 			return
 		end
 		local curID = GetID and GetID(s.bag, s.slot)
@@ -969,13 +1000,14 @@ function ns:WithdrawBankShoppingList()
 			return
 		end
 
-		local wantTake = math.min(s.take or curCount, curCount)
+		local wantTake = math.min(s.take or curCount, curCount, remNeed)
 		if ns.LogTrace then
 			ns:LogTrace("BankStep", "bag=" .. tostring(s.bag) .. " slot=" .. tostring(s.slot) .. " " .. tostring(wantTake) .. "/" .. tostring(curCount))
 		end
 
 		job.steps = job.steps + 1
 		local movedAny = false
+		local didSplit = false
 		if wantTake > 0 and wantTake < curCount and SplitItem and PickupItem then
 			local splitAttempted = false
 			local dstBag, dstSlot = FindFreePlayerBagSlot(s.itemID, job.reservedSlots)
@@ -986,6 +1018,7 @@ function ns:WithdrawBankShoppingList()
 					local okPickup = RunSafe("BankPickupItem", PickupItem, dstBag, dstSlot)
 					movedAny = okPickup and not (CursorHasItem and CursorHasItem())
 					if movedAny then
+						didSplit = true
 						job.reservedSlots[dstBag .. ":" .. dstSlot] = true
 					end
 				end
@@ -999,8 +1032,12 @@ function ns:WithdrawBankShoppingList()
 		else
 			movedAny = RunSafe("BankUseItem", UseItem, s.bag, s.slot)
 		end
-		if not movedAny then
-			FinishBankWithdraw(job)
+		if movedAny then
+			job.remainingByItem[s.itemID] = math.max(0, remNeed - (didSplit and wantTake or curCount))
+		elseif (s.moveRetries or 0) < 2 and C_Timer and C_Timer.After then
+			s.moveRetries = (s.moveRetries or 0) + 1
+			table.insert(job.slotQueue, 1, s)
+			C_Timer.After(0.25, StepNext)
 			return
 		end
 		if #job.slotQueue == 0 then
