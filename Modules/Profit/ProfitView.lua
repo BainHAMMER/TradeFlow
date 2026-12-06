@@ -459,13 +459,16 @@ function ProfitMod:CreateView(parent)
 		addBtn:SetScript("OnReceiveDrag", TryAddCursorOrBox)
 	end
 
+	local function ClearSnipeInputs()
+		snipeAddBox.pickedItemID = nil
+		snipeAddBox:SetText("")
+		snipePriceBox:SetText("")
+		snipeAddBox:ClearFocus()
+		snipePriceBox:ClearFocus()
+	end
 	local function SubmitManualSnipe()
-		if ns.AddManualSnipeTarget and ns:AddManualSnipeTarget(snipeAddBox:GetText(), snipePriceBox:GetText(), snipeAddBox.pickedItemID) then
-			snipeAddBox.pickedItemID = nil
-			snipeAddBox:SetText("")
-			snipePriceBox:SetText("")
-			snipeAddBox:ClearFocus()
-			snipePriceBox:ClearFocus()
+		if ns.AddManualSnipeTarget then
+			ns:AddManualSnipeTarget(snipeAddBox:GetText(), snipePriceBox:GetText(), snipeAddBox.pickedItemID, ClearSnipeInputs)
 		end
 	end
 
@@ -734,10 +737,13 @@ function ProfitMod:CreateView(parent)
 		demandAddBtn,
 		nil,
 		function()
-			if ns.AddManualDemandWatchItem and ns:AddManualDemandWatchItem(demandAddBox:GetText(), demandAddBox.pickedItemID) then
+			local function ClearDemandInput()
 				demandAddBox.pickedItemID = nil
 				demandAddBox:SetText("")
 				demandAddBox:ClearFocus()
+			end
+			if ns.AddManualDemandWatchItem then
+				ns:AddManualDemandWatchItem(demandAddBox:GetText(), demandAddBox.pickedItemID, ClearDemandInput)
 			end
 		end,
 		function(id)

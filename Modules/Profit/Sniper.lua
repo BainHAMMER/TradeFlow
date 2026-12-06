@@ -937,7 +937,7 @@ local function ParseOptionalQtyLimit(text)
 	return math.floor(n)
 end
 
-function ns:ResolveItemIDFromInput(input)
+function ns:ResolveItemIDFromInput(input, collectUncached)
 	if input == nil then
 		return nil
 	end
@@ -973,17 +973,17 @@ function ns:ResolveItemIDFromInput(input)
 		end
 	end
 
-	-- Поиск по известным TradeFlow предметам (сумки, банк, рецепты, распыл, текущие цели снайпа)
+	-- Поиск по известным TradeFlow предметам (только по локальному кэшу GetItemNameByID, без флуда запросов на сервер)
 	local qLow = ns.Utf8Lower(s)
+	local getNameByID = C_Item and C_Item.GetItemNameByID
 	local checked = {}
 	local subMatchID, subMatchLen = nil, math.huge
-	local function CheckItem(id)
+	local function CheckItem(id, trackUncached)
 		if not (type(id) == "number" and id > 0) or checked[id] then
 			return nil
 		end
 		checked[id] = true
-		local itemName = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
-			or (C_Item and C_Item.GetItemInfo and C_Item.GetItemInfo(id))
+		local itemName = getNameByID and getNameByID(id) or nil
 		if type(itemName) == "string" and itemName ~= "" then
 			local itemLow = ns.Utf8Lower(itemName)
 			if itemName == s or itemLow == qLow then
@@ -993,83 +993,303 @@ function ns:ResolveItemIDFromInput(input)
 				subMatchID = id
 				subMatchLen = #itemName
 			end
+		elseif trackUncached and collectUncached then
+			collectUncached[#collectUncached + 1] = id
 		end
 		return nil
 	end
-	for id in pairs(EnsureSnipeDB()) do
-		if CheckItem(id) then return id end
+	local function CheckTableKeys(tbl, trackUncached)
+		if type(tbl) ~= "table" then
+			return nil
+		end
+		for id in pairs(tbl) do
+			if type(id) == "number" and CheckItem(id, trackUncached) then
+				return id
+			end
+		end
+		return nil
 	end
+
+	local hit = CheckTableKeys(EnsureSnipeDB(), true)
+	if hit then return hit end
 	if self.charDB then
-		for id in pairs(self.charDB.bags or {}) do
-			if CheckItem(id) then return id end
+		hit = CheckTableKeys(self.charDB.bags, true) or CheckTableKeys(self.charDB.bank, true)
+		if hit then return hit end
+	end
+	if self.realmDB then
+		for _, cData in pairs(self.realmDB.chars or {}) do
+			if type(cData) == "table" then
+				hit = CheckTableKeys(cData.bags, true) or CheckTableKeys(cData.bank, true)
+				if hit then return hit end
+			end
 		end
-		for id in pairs(self.charDB.bank or {}) do
-			if CheckItem(id) then return id end
+		hit = CheckTableKeys(self.realmDB.ahStock, true)
+			or CheckTableKeys(self.realmDB.demandStats, true)
+			or CheckTableKeys(self.realmDB.demandWatch, true)
+		if hit then return hit end
+		if type(self.realmDB.neutral) == "table" then
+			hit = CheckTableKeys(self.realmDB.neutral.ahStock, true)
+				or CheckTableKeys(self.realmDB.neutral.demandStats, true)
+				or CheckTableKeys(self.realmDB.neutral.demandWatch, true)
+			if hit then return hit end
 		end
 	end
-	for id in pairs(self.DisenchantMatIDs or {}) do
-		if CheckItem(id) then return id end
-	end
-	for id in pairs(self.VendorPrices or {}) do
-		if CheckItem(id) then return id end
-	end
+	hit = CheckTableKeys(self.DisenchantMatIDs, true) or CheckTableKeys(self.VendorPrices, true)
+	if hit then return hit end
 	for _, sc in pairs(self.RecipeScrolls or {}) do
-		if sc and sc[1] and CheckItem(sc[1]) then return sc[1] end
+		if sc and sc[1] and CheckItem(sc[1], true) then return sc[1] end
+	end
+	for _, live in pairs(self.liveRecipes or {}) do
+		if type(live) == "table" then
+			if live.outputItemID and CheckItem(live.outputItemID, true) then
+				return live.outputItemID
+			end
+			if live.reagents then
+				for _, r in ipairs(live.reagents) do
+					if r.itemID and CheckItem(r.itemID, true) then
+						return r.itemID
+					end
+				end
+			end
+		end
 	end
 	for _, rec in pairs(self.RecipeData or {}) do
-		if rec.output and rec.output.itemID and CheckItem(rec.output.itemID) then
+		if rec.output and rec.output.itemID and CheckItem(rec.output.itemID, true) then
 			return rec.output.itemID
 		end
 		if rec.reagents then
 			for _, r in ipairs(rec.reagents) do
-				if r.itemID and CheckItem(r.itemID) then
+				if r.itemID and CheckItem(r.itemID, true) then
 					return r.itemID
 				end
+			end
+		end
+	end
+	-- Дополнительно ищем по уже загруженной базе Auctionator (только синхронно, без серверных запросов)
+	local atrDb = Auctionator and Auctionator.Database and Auctionator.Database.db
+	if type(atrDb) == "table" then
+		for k in pairs(atrDb) do
+			local id = tonumber(k)
+			if id and id > 0 and CheckItem(id, false) then
+				return id
 			end
 		end
 	end
 	return subMatchID
 end
 
-function ns:AddManualSnipeTarget(itemInput, priceInput, explicitItemID)
-	local itemID = (type(explicitItemID) == "number" and explicitItemID > 0) and explicitItemID
-		or self:ResolveItemIDFromInput(itemInput)
-	if not itemID or itemID <= 0 or (C_Item and C_Item.DoesItemExistByID and not C_Item.DoesItemExistByID(itemID)) then
-		if self.Print then
-			self:Print(L["SNIPE_ADD_NOT_FOUND"])
+local itemResolveFrame = CreateFrame("Frame")
+local activeItemResolve = nil
+local itemResolveToken = 0
+
+local function FinishAsyncItemResolve(foundID)
+	local st = activeItemResolve
+	if not st then
+		return
+	end
+	activeItemResolve = nil
+	pcall(itemResolveFrame.UnregisterEvent, itemResolveFrame, "ITEM_DATA_LOAD_RESULT")
+	if st.cb then
+		st.cb(foundID)
+	end
+end
+
+local function CheckResolvedName(st, id)
+	local getNameByID = C_Item and C_Item.GetItemNameByID
+	local itemName = getNameByID and getNameByID(id) or nil
+	if type(itemName) == "string" and itemName ~= "" then
+		local itemLow = ns.Utf8Lower(itemName)
+		if itemName == st.raw or itemLow == st.qLow then
+			return true, id
 		end
+		if itemLow:find(st.qLow, 1, true) and #itemName < st.subMatchLen then
+			st.subMatchID = id
+			st.subMatchLen = #itemName
+		end
+	end
+	return false, nil
+end
+
+itemResolveFrame:SetScript("OnEvent", function(_, event, rawItemID, success)
+	if event ~= "ITEM_DATA_LOAD_RESULT" then
+		return
+	end
+	local st = activeItemResolve
+	if not st then
+		return
+	end
+	if issecretvalue and issecretvalue(rawItemID) then
+		return
+	end
+	local id = tonumber(rawItemID)
+	if not (id and st.pending[id]) then
+		return
+	end
+	st.pending[id] = nil
+	if success then
+		local exact, hitID = CheckResolvedName(st, id)
+		if exact then
+			FinishAsyncItemResolve(hitID)
+			return
+		end
+	end
+	if st.doneSending and not next(st.pending) then
+		FinishAsyncItemResolve(st.subMatchID)
+	end
+end)
+
+-- Асинхронный поиск предмета по имени с плавным догрузом холодного кэша клиента
+-- (порциями по 50 ID через RequestLoadItemDataByID, чтобы не ловить троттлинг сервера).
+function ns:ResolveItemIDFromInputAsync(input, callback, precollectedUncached)
+	if type(callback) ~= "function" then
 		return false
 	end
-	local priceStr = tostring(priceInput or ""):gsub("^%s+", ""):gsub("%s+$", "")
-	local maxPrice
-	if priceStr ~= "" then
-		maxPrice = ns.ParseMoneyInput(priceStr)
-		if not maxPrice then
-			if self.Print then
-				self:Print(L["SNIPE_ADD_BAD_PRICE"])
-			end
-			return false
+	local uncached = precollectedUncached
+	if not uncached then
+		uncached = {}
+		local syncID = self:ResolveItemIDFromInput(input, uncached)
+		if syncID then
+			callback(syncID)
+			return true
 		end
-	else
-		local curAh = GetFactionSnipeReferencePrice(itemID)
-		if curAh and curAh > 0 then
-			maxPrice = math.max(1, math.floor(curAh * self:GetSnipeDiscountRatio() + 0.5))
+	end
+	local s = tostring(input or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if s == "" or #uncached == 0 or not (C_Item and C_Item.RequestLoadItemDataByID and C_Timer and C_Timer.After) then
+		callback(nil)
+		return false
+	end
+
+	itemResolveToken = itemResolveToken + 1
+	local tok = itemResolveToken
+	local st = {
+		token = tok,
+		raw = s,
+		qLow = ns.Utf8Lower(s),
+		queue = uncached,
+		idx = 1,
+		pending = {},
+		doneSending = false,
+		subMatchID = nil,
+		subMatchLen = math.huge,
+		cb = callback,
+	}
+	activeItemResolve = st
+	pcall(itemResolveFrame.RegisterEvent, itemResolveFrame, "ITEM_DATA_LOAD_RESULT")
+
+	local BATCH_SIZE = 50
+	local function PumpChunk()
+		if activeItemResolve ~= st or st.token ~= tok then
+			return
+		end
+		local stopIdx = math.min(#st.queue, st.idx + BATCH_SIZE - 1)
+		for i = st.idx, stopIdx do
+			local id = st.queue[i]
+			local exact, hitID = CheckResolvedName(st, id)
+			if exact then
+				FinishAsyncItemResolve(hitID)
+				return
+			end
+			if not (C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) then
+				st.pending[id] = true
+				pcall(C_Item.RequestLoadItemDataByID, id)
+			end
+		end
+		st.idx = stopIdx + 1
+		if st.idx <= #st.queue then
+			C_Timer.After(0.05, PumpChunk)
 		else
+			st.doneSending = true
+			if not next(st.pending) then
+				FinishAsyncItemResolve(st.subMatchID)
+			else
+				C_Timer.After(0.45, function()
+					if activeItemResolve ~= st or st.token ~= tok then
+						return
+					end
+					for id in pairs(st.pending) do
+						local exact, hitID = CheckResolvedName(st, id)
+						if exact then
+							FinishAsyncItemResolve(hitID)
+							return
+						end
+					end
+					FinishAsyncItemResolve(st.subMatchID)
+				end)
+			end
+		end
+	end
+
+	C_Timer.After(6.5, function()
+		if activeItemResolve == st and st.token == tok then
+			FinishAsyncItemResolve(st.subMatchID)
+		end
+	end)
+	PumpChunk()
+	return "pending"
+end
+
+function ns:AddManualSnipeTarget(itemInput, priceInput, explicitItemID, onDone)
+	local function CompleteWithID(itemID)
+		if not itemID or itemID <= 0 or (C_Item and C_Item.DoesItemExistByID and not C_Item.DoesItemExistByID(itemID)) then
 			if self.Print then
-				self:Print(L["SNIPE_ADD_NEED_PRICE"])
+				self:Print(L["SNIPE_ADD_NOT_FOUND"])
 			end
 			return false
 		end
+		local priceStr = tostring(priceInput or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		local maxPrice
+		if priceStr ~= "" then
+			maxPrice = ns.ParseMoneyInput(priceStr)
+			if not maxPrice then
+				if self.Print then
+					self:Print(L["SNIPE_ADD_BAD_PRICE"])
+				end
+				return false
+			end
+		else
+			local curAh = GetFactionSnipeReferencePrice(itemID)
+			if curAh and curAh > 0 then
+				maxPrice = math.max(1, math.floor(curAh * self:GetSnipeDiscountRatio() + 0.5))
+			else
+				if self.Print then
+					self:Print(L["SNIPE_ADD_NEED_PRICE"])
+				end
+				return false
+			end
+		end
+		if not self:AddSnipeTarget(itemID, maxPrice, nil, false, priceStr ~= "") then
+			return false
+		end
+		local name, _, _, link, _, hex = self:GetItemDisplay(itemID)
+		local label = link or ((hex or "|cffffffff") .. (name or ("#" .. itemID)) .. "|r")
+		if self.Print then
+			self:Print(string.format(L["SNIPE_ADD_DONE"], label, ns.FormatMoney(maxPrice)))
+		end
+		if onDone then
+			onDone(itemID)
+		end
+		return true
 	end
-	if not self:AddSnipeTarget(itemID, maxPrice, nil, false, priceStr ~= "") then
+
+	if type(explicitItemID) == "number" and explicitItemID > 0 then
+		return CompleteWithID(explicitItemID)
+	end
+	local uncached = {}
+	local syncID = self:ResolveItemIDFromInput(itemInput, uncached)
+	if syncID then
+		return CompleteWithID(syncID)
+	end
+	local s = tostring(itemInput or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if s ~= "" and #uncached > 0 and self.ResolveItemIDFromInputAsync then
+		if self.Print and L["ITEM_RESOLVE_SEARCHING"] then
+			self:Print(string.format(L["ITEM_RESOLVE_SEARCHING"], s))
+		end
+		self:ResolveItemIDFromInputAsync(itemInput, function(foundID)
+			CompleteWithID(foundID)
+		end, uncached)
 		return false
 	end
-	local name, _, _, link, _, hex = self:GetItemDisplay(itemID)
-	local label = link or ((hex or "|cffffffff") .. (name or ("#" .. itemID)) .. "|r")
-	if self.Print then
-		self:Print(string.format(L["SNIPE_ADD_DONE"], label, ns.FormatMoney(maxPrice)))
-	end
-	return true
+	return CompleteWithID(nil)
 end
 
 function ns:GetRecipeSnipePreview(recipeID, discountRatio, craftPlan)

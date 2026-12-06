@@ -479,5 +479,6 @@ ns.Locales.en = {
 	["HEADER_MARKET_TIP_COUNT"] = "Saved in Neutral AH DB: %d items",
 	["HEADER_MARKET_TIP_HINT"] = "Left-click to switch between Faction and Neutral AH databases. Also switches automatically when opening an Auction House.",
 	["DEMAND_NEUTRAL_SKIP"] = "Demand: sampling skipped on Neutral AH (enable 'Separate Neutral AH database' in Settings to track neutral demand separately).",
+	["ITEM_RESOLVE_SEARCHING"] = "Searching for '%s' in item database...",
 }
 
