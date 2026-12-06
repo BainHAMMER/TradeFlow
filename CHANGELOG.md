@@ -1,5 +1,38 @@
 # Changelog / Список изменений
 
+## v1.2.0
+### RU
+- **Анализатор спроса (отключаемый модуль «Спрос»):**
+  - Новая подвкладка **«Спрос (N)»** во вкладке «Заработок» с пакетной оценкой ликвидности товаров на аукционе (`Горячий` / `Средний` / `Низкий` / `Нет данных`) по падению остатков, частоте снижений, обороту стока, собственным продажам и подрезаниям цены.
+  - Автоматический трекинг топ-20 прибыльных рецептов АХ (с бэйджами `[авто]` и `[вручную]`), 1-минутный авто-скан при открытом АХ (без конфликтов со Снайпером и чужим поиском), добавление любых предметов вручную по названию, ID, `Shift`-клику или перетаскиванию (ручные цели защищены от автоочистки и кнопки «Очистить»), `СКМ` — график цен.
+  - Новая сортировка **«Спрос»** и фильтр **«Только горячие»** во вкладке «Заработок».
+- **Поддержка нейтрального аукциона (Пиратская бухта / Прибамбасск / Круговзор):**
+  - Автоматическое определение нейтрального аукциониста и корректный расчёт комиссии **15%** в оценках заработка и Логе.
+  - Новая опция в Настройках — **«Отдельная база для нейтрального АХ»** с изоляцией цен, Снайпера и Анализатора спроса от фракционного аукциона.
+- **Умное сглаживание графиков и чистка базы:**
+  - В расчёте средней цены и статистики дней недели в «Графике цен» добавлено робастное сглаживание (винзоризация по Тьюки IQR) — разовые суточные всплески больше не искажают среднюю цену, при этом реальные рейдовые циклы сохраняются.
+  - Автоматическая очистка устаревших и неотслеживаемых записей `ahStock` по всем реалмам для компактного размера `SavedVariables`.
+- **Исправления Лога заработка и забора материалов из банка:**
+  - Галка **«Учитывать альтов»** в Настройках теперь фильтрует подвкладку **«Лог»** (операции, итоги «Кассы» и «Крафта», по-персонажный архив «За всё время», ожидаемую голду `На АХ`/`В пути`/`В почте` и счётчик `Лог (N)`).
+  - Исправлен неполный забор материалов из банка при нескольких рецептах с общими реагентами в очереди: учёт имеющегося сырья в сумках/банке в плане GPH, защита от перехвата чужих подкрафтов, работа по живым слотам банка, перенос целых стаков до сплитов и повторы при сбое сплита без обрыва остальных предметов.
+
+### EN
+- **Demand Analyzer (toggleable `Demand` module):**
+  - New **Demand (N)** subtab in the Profit tab estimating Auction House liquidity (`Hot` / `Medium` / `Low` / `No data`) from stock drops, drop frequency, stock turnover, own sales, and price undercuts.
+  - Automatic tracking of the top-20 profitable AH recipes (`[auto]` / `[manual]` badges), 1-minute auto-scan while the AH is open (coordinated with Sniper and external queries), manual item entry by name, ID, `Shift`-click, or drag-and-drop (pinned manual targets protected from auto-prune and Clear), and Middle-click to open the Price Chart.
+  - Added **Demand** sorting and a **Hot only** filter checkbox to the Profit tab.
+- **Neutral Auction House Support (Booty Bay / Gadgetzan / Everlook):**
+  - Automatic neutral auctioneer detection with accurate **15%** AH cut in profit calculations and the Profit Log.
+  - New Settings option — **Separate database for Neutral AH** — isolating neutral prices, Sniper thresholds, and Demand scans from the faction AH.
+- **Price History Spike Smoothing & SavedVariables Compaction:**
+  - Added Tukey IQR winsorization to Price Chart average price and weekday statistics so single-day price spikes no longer skew averages while real raid-day price cycles remain intact.
+  - Automatic multi-realm pruning of stale/untracked `ahStock` entries to keep `SavedVariables` lean.
+- **Profit Log & Bank Withdrawal Fixes:**
+  - The **Include alts** setting now filters the **Profit Log** subtab (Craft & Cashflow rows and totals, per-character All-Time archives, pending AH gold `On AH`/`In transit`/`In mail`, and the `Log (N)` badge).
+  - Fixed incomplete bank withdrawals when multiple queued recipes share reagents: GPH buy plans now utilize raw materials already owned in bags/bank, new subcrafts no longer get hijacked by earlier queue steps, live bank slots are scanned without stale `inBank` capping, full stacks withdraw before splits, and transient split failures retry without aborting remaining items.
+
+---
+
 ## v1.1.0
 ### RU
 - **Собирательные и классовые профессии:** убран жёсткий список разрешённых профессий — **Снятие шкур**, **Травничество**, **Рыбная ловля** и классовые профессии с создаваемыми рецептами (например, «Лагерный стул») теперь полноценно работают в `TradeFlow`, отображаются в шапке (до 8 иконок с адаптивным шагом) и участвуют в очереди, покупках и заработке.
