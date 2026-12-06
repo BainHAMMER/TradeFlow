@@ -15,10 +15,11 @@ local function GetDisenchantCastTime()
 	end
 	return DEFAULT_DISENCHANT_TIME
 end
-local profitCache = nil
-local profitCacheKey = nil
-local profitCachePriceRev = -1
-local profitCacheInvRev = -1
+-- Несколько списков сразу: вкладка «Прибыль» и авто-добор модуля «Спрос» строят список
+-- с разными фильтрами, и с одной ячейкой кэша они вытесняли друг друга.
+local PROFIT_CACHE_MAX_KEYS = 4
+local profitCache = {}
+local profitCacheCount = 0
 
 local function EvalRecipeForChannel(rec, craftCost, alts, channel)
 	if not craftCost then
@@ -30,7 +31,8 @@ local function EvalRecipeForChannel(rec, craftCost, alts, channel)
 	if ahVal == 0 and rec and rec.outputItemID and rec.outputItemID > 0 then
 		local ahUnit = ns:GetAuctionPrice(rec.outputItemID)
 		if ahUnit and ahUnit > 0 then
-			ahVal = math.floor(ahUnit * (rec.numMade or 1) * (1 - AUCTION_CUT) + 0.5)
+			local cut = ns.GetActiveAuctionCut and ns:GetActiveAuctionCut() or AUCTION_CUT
+			ahVal = math.floor(ahUnit * (rec.numMade or 1) * (1 - cut) + 0.5)
 		end
 	end
 
@@ -318,8 +320,9 @@ local function EvaluateGoldPerHour(recipeID, evalOut, outItemID, outSource)
 end
 
 function ns.InvalidateProfitCache()
-	profitCache = nil
-	profitCacheKey = nil
+	profitCache = {}
+	profitCacheCount = 0
+	ns.profitCacheRev = (ns.profitCacheRev or 0) + 1
 end
 
 -- Возвращает отсортированный список прибыльных рецептов:
@@ -331,6 +334,7 @@ function ns:BuildProfitList(opts)
 	local sortBy = opts.sortBy or "profit" -- "profit" | "margin" | "craftable"
 	local profFilter = opts.profFilter or 0
 	local onlyOwned = opts.onlyOwned == true
+	local onlyHot = (opts.onlyHot == true) and (self.IsModuleEnabled and self:IsModuleEnabled("demand")) and (self.GetDemandInfo ~= nil) or false
 	local includeAlts = opts.includeAlts == true
 	local freshOnly = opts.freshOnly == true
 	local includeTrainer = opts.includeTrainer == true
@@ -345,17 +349,22 @@ function ns:BuildProfitList(opts)
 		sortBy,
 		tostring(profFilter),
 		onlyOwned and "1" or "0",
+		onlyHot and "1" or "0",
 		includeAlts and "1" or "0",
 		freshOnly and "1" or "0",
 		includeTrainer and "1" or "0",
 		includeVendor and "1" or "0",
 		includeOther and "1" or "0",
 		tostring(playerFaction or ""),
+		(self.IsNeutralMarketActive and self:IsNeutralMarketActive()) and "N" or "F",
+		-- Данные спроса влияют на список только через «Только горячие» и сортировку по спросу
+		(onlyHot or sortBy == "demand") and tostring(self.demandRev or 0) or "",
 	}, "|")
 	local curPriceRev = self.GetPriceRevision and self:GetPriceRevision() or 0
 	local curInvRev = self.invRev or 0
-	if profitCache and profitCacheKey == key and profitCachePriceRev == curPriceRev and profitCacheInvRev == curInvRev then
-		return profitCache
+	local cached = profitCache[key]
+	if cached and cached.priceRev == curPriceRev and cached.invRev == curInvRev then
+		return cached.entries
 	end
 
 	local includeAnyUnlearned = includeTrainer or includeVendor or includeOther
@@ -457,7 +466,8 @@ function ns:BuildProfitList(opts)
 					if ahVal == 0 and outItemID and outItemID > 0 then
 						local ahUnit = self:GetAuctionPrice(outItemID)
 						if ahUnit and ahUnit > 0 then
-							ahVal = math.floor(ahUnit * (rec.numMade or 1) * (1 - AUCTION_CUT) + 0.5)
+							local cut = self.GetActiveAuctionCut and self:GetActiveAuctionCut() or AUCTION_CUT
+							ahVal = math.floor(ahUnit * (rec.numMade or 1) * (1 - cut) + 0.5)
 						end
 					end
 					if ahVal > altOut then
@@ -477,7 +487,22 @@ function ns:BuildProfitList(opts)
 			end
 			local ageDays = gphInfo and gphInfo.ageDays or GetMaxAuctionAgeDays(outItemID, evalSource, breakdown)
 			local passFresh = (not freshOnly) or (not ageDays or ageDays <= 3)
-			if passFresh then
+			local dInfo = ((onlyHot or sortBy == "demand") and outItemID and outItemID > 0 and self.GetDemandInfo)
+				and self:GetDemandInfo(outItemID) or nil
+			local passHot = (not onlyHot) or (dInfo ~= nil and dInfo.tier == "hot")
+			if passFresh and passHot then
+				local demandWeight = 2
+				if dInfo then
+					if dInfo.tier == "hot" then
+						demandWeight = 4
+					elseif dInfo.tier == "warm" then
+						demandWeight = 3
+					elseif dInfo.tier == "slow" then
+						demandWeight = 1
+					elseif dInfo.tier == "cold" then
+						demandWeight = 0
+					end
+				end
 				local craftNow = 0
 				if not meta.isAlt and not meta.unlearnedSource and self.GetRecipeCraftCounts then
 					local direct, withCraft, _, _, withBank = self:GetRecipeCraftCounts(recipeID)
@@ -512,6 +537,7 @@ function ns:BuildProfitList(opts)
 						source = evalSource,
 						ageDays = ageDays,
 						craftNow = craftNow,
+						demandWeight = demandWeight,
 						gph = gphInfo and gphInfo.gph or nil,
 						gphCost = gphInfo and gphInfo.gphCost or nil,
 						gphProfit = gphInfo and gphInfo.gphProfit or nil,
@@ -526,7 +552,12 @@ function ns:BuildProfitList(opts)
 	end
 
 	table.sort(entries, function(a, b)
-		if sortBy == "gph" then
+		if sortBy == "demand" then
+			local da, db = a.demandWeight or 2, b.demandWeight or 2
+			if da ~= db then
+				return da > db
+			end
+		elseif sortBy == "gph" then
 			local ga, gb = a.gph or -1, b.gph or -1
 			if ga ~= gb then
 				return ga > gb
@@ -549,9 +580,13 @@ function ns:BuildProfitList(opts)
 		return a.recipeID < b.recipeID
 	end)
 
-	profitCache = entries
-	profitCacheKey = key
-	profitCachePriceRev = curPriceRev
-	profitCacheInvRev = curInvRev
+	if not profitCache[key] then
+		if profitCacheCount >= PROFIT_CACHE_MAX_KEYS then
+			profitCache = {}
+			profitCacheCount = 0
+		end
+		profitCacheCount = profitCacheCount + 1
+	end
+	profitCache[key] = { entries = entries, priceRev = curPriceRev, invRev = curInvRev }
 	return entries
 end

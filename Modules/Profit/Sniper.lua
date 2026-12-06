@@ -37,6 +37,10 @@ local buyTokenCounter = 0
 local SNIPE_BATCH_CHUNK_SIZE = 100
 local SNIPE_BATCH_TIMEOUT = 6.0
 local activeSnipeBatch = nil
+
+function ns:IsSnipeBatchActive()
+	return activeSnipeBatch ~= nil
+end
 local snipeBatchToken = 0
 local pendingSnipeDetailItemID = nil
 local pendingSnipeDetailQueued = nil
@@ -107,7 +111,8 @@ function ns:GetSnipeLiveMarketPrice(itemID)
 	if not itemID or itemID <= 0 then
 		return nil, nil
 	end
-	local stock = self.realmDB and self.realmDB.ahStock and self.realmDB.ahStock[itemID]
+	local mdb = self.GetMarketDB and self:GetMarketDB() or self.realmDB
+	local stock = mdb and mdb.ahStock and mdb.ahStock[itemID]
 	local now = time and time() or 0
 	if stock and stock.price and stock.price > 0 then
 		if not stock.ts or stock.ts <= 0 or now <= 0 or (now - stock.ts) <= MAX_SNIPE_STOCK_AGE then
@@ -120,6 +125,11 @@ end
 
 local function UpdateSnipeMarketEMA(target, livePrice, now, stockTs)
 	if not (target and livePrice and livePrice > 0) then
+		return false
+	end
+	if (ns.IsNeutralAuctionOpen and ns.IsNeutralAuctionOpen())
+		or (ns.IsNeutralMarketActive and ns:IsNeutralMarketActive())
+	then
 		return false
 	end
 	local opts = ns.db and ns.db.options
@@ -285,6 +295,10 @@ ScheduleNextSnipeAutoScan = function(delayOverride)
 			return
 		end
 		if activeSnipeBatch then
+			return
+		end
+		if ns.IsDemandScanActive and ns:IsDemandScanActive() then
+			ScheduleNextSnipeAutoScan(2.0)
 			return
 		end
 		if pendingBuy then
@@ -475,6 +489,22 @@ local function ReconcileSnipeQueuePendingWithInbox()
 	return changed
 end
 
+local function GetFactionSnipeReferencePrice(itemID)
+	if not ((ns.IsNeutralAuctionOpen and ns.IsNeutralAuctionOpen())
+		or (ns.IsNeutralMarketActive and ns:IsNeutralMarketActive()))
+	then
+		return ns:GetSnipeLiveMarketPrice(itemID)
+	end
+	local stock = ns.realmDB and ns.realmDB.ahStock and ns.realmDB.ahStock[itemID]
+	local now = time and time() or 0
+	if stock and stock.price and stock.price > 0 then
+		if not stock.ts or stock.ts <= 0 or now <= 0 or (now - stock.ts) <= MAX_SNIPE_STOCK_AGE then
+			return stock.price
+		end
+	end
+	return ns.GetAuctionPrice and (ns:GetAuctionPrice(itemID, true)) or nil
+end
+
 local function ExpandLearnedRawReagents(itemID, parentMaxPrice, ratio, outFn, visited, depth)
 	depth = depth or 0
 	if depth >= 3 or not (itemID and itemID > 0) then
@@ -496,8 +526,7 @@ local function ExpandLearnedRawReagents(itemID, parentMaxPrice, ratio, outFn, vi
 				local vp = ns.GetVendorPrice and ns:GetVendorPrice(rg.itemID) or 0
 				vendorCost = vendorCost + vp * rg.quantity
 			else
-				local curP = (ns.GetSnipeLiveMarketPrice and ns:GetSnipeLiveMarketPrice(rg.itemID))
-					or (ns.GetAuctionPrice and ns:GetAuctionPrice(rg.itemID))
+				local curP = GetFactionSnipeReferencePrice(rg.itemID)
 				ahReagents[#ahReagents + 1] = {
 					itemID = rg.itemID,
 					qty = rg.quantity,
@@ -728,7 +757,7 @@ function ns:AddSnipeTarget(itemID, maxPrice, recipeID, deferSync, isManual)
 	local targets = EnsureSnipeDB()
 	local prev = targets[itemID]
 	local now = time and time() or 0
-	local liveP = self:GetSnipeLiveMarketPrice(itemID)
+	local liveP = GetFactionSnipeReferencePrice(itemID)
 	targets[itemID] = {
 		itemID = itemID,
 		maxPrice = math.max(1, math.floor(maxPrice + 0.5)),
@@ -1022,7 +1051,7 @@ function ns:AddManualSnipeTarget(itemInput, priceInput, explicitItemID)
 			return false
 		end
 	else
-		local curAh = self:GetSnipeLiveMarketPrice(itemID)
+		local curAh = GetFactionSnipeReferencePrice(itemID)
 		if curAh and curAh > 0 then
 			maxPrice = math.max(1, math.floor(curAh * self:GetSnipeDiscountRatio() + 0.5))
 		else
@@ -1090,14 +1119,16 @@ function ns:GetRecipeSnipePreview(recipeID, discountRatio, craftPlan)
 			visitedRecipes[rID] = nil
 			return
 		end
+		local isNeutral = (self.IsNeutralAuctionOpen and self.IsNeutralAuctionOpen())
+			or (self.IsNeutralMarketActive and self:IsNeutralMarketActive())
 		for _, b in ipairs(breakdown) do
 			if b.itemID then
 				if b.source == "ah" and b.unitPrice and b.unitPrice > 0 then
-					local effMax = AddAhReagent(b.itemID, b.unitPrice)
+					local curP = isNeutral and GetFactionSnipeReferencePrice(b.itemID) or b.unitPrice
+					local effMax = (curP and curP > 0) and AddAhReagent(b.itemID, curP) or nil
 					AddRawReagents(b.itemID, effMax)
 				elseif b.source == "craft" and b.subRecipeID then
-					local ahP = (self.GetSnipeLiveMarketPrice and self:GetSnipeLiveMarketPrice(b.itemID))
-						or (self.GetAuctionPrice and self:GetAuctionPrice(b.itemID))
+					local ahP = GetFactionSnipeReferencePrice(b.itemID)
 					if ahP and ahP > 0 then
 						AddAhReagent(b.itemID, ahP)
 					end
@@ -1107,7 +1138,7 @@ function ns:GetRecipeSnipePreview(recipeID, discountRatio, craftPlan)
 						AddRawReagents(b.itemID, math.max(1, math.floor(ahP * ratio + 0.5)))
 					end
 				elseif b.source ~= "vendor" then
-					local liveP = self.GetSnipeLiveMarketPrice and self:GetSnipeLiveMarketPrice(b.itemID)
+					local liveP = GetFactionSnipeReferencePrice(b.itemID)
 					local effMax = (liveP and liveP > 0) and AddAhReagent(b.itemID, liveP) or nil
 					AddRawReagents(b.itemID, effMax)
 				end
@@ -1143,18 +1174,21 @@ function ns:ImportShoppingToSnipe(discountRatio)
 	local ratio = discountRatio or self:GetSnipeDiscountRatio()
 	local shopping = self.GetShoppingList and self:GetShoppingList() or {}
 	local targets = EnsureSnipeDB()
+	local isNeutral = (self.IsNeutralAuctionOpen and self.IsNeutralAuctionOpen())
+		or (self.IsNeutralMarketActive and self:IsNeutralMarketActive())
+	local neutralMarket = self.IsNeutralMarketActive and self:IsNeutralMarketActive()
 	local added = 0
 	for _, item in ipairs(shopping) do
 		local buyQty = (item.toBuy ~= nil) and item.toBuy or item.missing
 		if item.itemID and item.source ~= "vendor" and (buyQty or 0) > 0 then
-			local unitP = (item.unitPrice and item.unitPrice > 0 and item.unitPrice)
-				or (self.GetSnipeLiveMarketPrice and self:GetSnipeLiveMarketPrice(item.itemID))
+			local unitP = (not isNeutral and item.unitPrice and item.unitPrice > 0 and item.unitPrice)
+				or GetFactionSnipeReferencePrice(item.itemID)
 				or nil
 			local parentMax = targets[item.itemID] and targets[item.itemID].maxPrice or nil
 			if not parentMax and unitP and unitP > 0 then
 				parentMax = math.max(1, math.floor(unitP * ratio + 0.5))
 			end
-			if not parentMax and self.FindBestLearnedProducer and self.GetRecipeEconomy then
+			if not parentMax and not neutralMarket and self.FindBestLearnedProducer and self.GetRecipeEconomy then
 				local prodID, rec = self:FindBestLearnedProducer(item.itemID, {})
 				if prodID and rec then
 					local craftCost = self:GetRecipeEconomy(prodID)
@@ -1183,10 +1217,9 @@ function ns:ImportShoppingToSnipe(discountRatio)
 				local rec = self:GetRecipeRecord(cmd.recipeID)
 				local outID = rec and rec.outputItemID
 				if outID and outID > 0 and not targets[outID] and not (self.IsVendorItem and self:IsVendorItem(outID)) then
-					local mktP = (self.GetSnipeLiveMarketPrice and self:GetSnipeLiveMarketPrice(outID))
-						or (self.GetAuctionPrice and self:GetAuctionPrice(outID))
+					local mktP = GetFactionSnipeReferencePrice(outID)
 					local craftUnit = nil
-					if self.GetRecipeEconomy then
+					if not neutralMarket and self.GetRecipeEconomy then
 						local craftCost = self:GetRecipeEconomy(cmd.recipeID)
 						if craftCost and craftCost > 0 then
 							craftUnit = craftCost / math.max(1, rec.numMade or 1)
@@ -1239,7 +1272,7 @@ function ns:ResetSnipeTargetPin(itemID)
 	local now = time and time() or 0
 	t.manual = false
 	t.lowStreak = 0
-	local cur = self:GetSnipeLiveMarketPrice(itemID)
+	local cur = GetFactionSnipeReferencePrice(itemID)
 	if cur and cur > 0 then
 		t.emaPrice = cur
 		t.lastEmaAt = now
@@ -1259,7 +1292,7 @@ function ns:RepriceSnipeTargets(ratio)
 	local updated = 0
 	for itemID, t in pairs(targets) do
 		if not t.manual then
-			local cur = self:GetSnipeLiveMarketPrice(itemID)
+			local cur = GetFactionSnipeReferencePrice(itemID)
 			if cur and cur > 0 then
 				t.maxPrice = math.max(1, math.floor(cur * r + 0.5))
 				t.ts = now
@@ -1318,7 +1351,8 @@ function ns:EvaluateSnipeItem(itemID, silent)
 		self.snipeHits[itemID] = nil
 		return nil
 	end
-	local stock = self.realmDB and self.realmDB.ahStock and self.realmDB.ahStock[itemID]
+	local mdb = self.GetMarketDB and self:GetMarketDB() or self.realmDB
+	local stock = mdb and mdb.ahStock and mdb.ahStock[itemID]
 	local now = time and time() or 0
 	if not stock or (stock.ts and stock.ts > 0 and now > 0 and (now - stock.ts) > MAX_SNIPE_STOCK_AGE) then
 		self.snipeHits[itemID] = nil
@@ -1404,6 +1438,16 @@ function ns:EvaluateSnipeItem(itemID, silent)
 
 	self.snipeHits[itemID] = nil
 	return nil
+end
+
+function ns:EvaluateAllSnipes(silent)
+	self.snipeHits = {}
+	for itemID in pairs(EnsureSnipeDB()) do
+		self:EvaluateSnipeItem(itemID, silent ~= false)
+	end
+	if self.RefreshSnipeUI then
+		self:RefreshSnipeUI()
+	end
 end
 
 function ns:GetSnipeHitList()
@@ -1642,10 +1686,11 @@ local function HandleSnipeBatchResults(results, isAdded)
 	end
 
 	-- Чанк полностью получен: убираем устаревшие хиты по позициям, которых на AH больше нет (0 лотов)
+	local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
 	for itemID in pairs(chunkSet) do
 		if not batch.seen[itemID] then
-			if ns.realmDB and ns.realmDB.ahStock then
-				ns.realmDB.ahStock[itemID] = nil
+			if mdb and mdb.ahStock then
+				mdb.ahStock[itemID] = nil
 			end
 			ns:EvaluateSnipeItem(itemID, true)
 		end
@@ -1763,15 +1808,17 @@ local function ClearStaleSnipeHit(itemID, newMinPrice)
 	if itemID and ns.snipeHits then
 		ns.snipeHits[itemID] = nil
 	end
-	if itemID and ns.realmDB and ns.realmDB.ahStock and ns.realmDB.ahStock[itemID] then
+	local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+	if itemID and mdb and mdb.ahStock and mdb.ahStock[itemID] then
 		if newMinPrice and newMinPrice > 0 then
-			local s = ns.realmDB.ahStock[itemID]
+			local s = mdb.ahStock[itemID]
 			s.price = newMinPrice
-			s.tiers = { { newMinPrice, s.total or 1 } }
+			s.tiers = nil
+			s.qty = nil
 			s.isAggregate = true
 			s.ts = (time and time()) or s.ts
 		else
-			ns.realmDB.ahStock[itemID] = nil
+			mdb.ahStock[itemID] = nil
 		end
 	end
 end
@@ -1838,7 +1885,8 @@ RequestTopSnipeHitDetails = function()
 	if not IsCommodityItem(itemID) then
 		return
 	end
-	local stock = ns.realmDB and ns.realmDB.ahStock and ns.realmDB.ahStock[itemID]
+	local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+	local stock = mdb and mdb.ahStock and mdb.ahStock[itemID]
 	if stock and not stock.isAggregate and stock.tiers and #stock.tiers > 0 then
 		return
 	end
@@ -2154,6 +2202,12 @@ end
 
 function ns:IsSnipePurchaseActive()
 	return (pendingBuy ~= nil and pendingBuy.state ~= "confirm") or buyApiDepth > 0
+end
+
+function ns:IsSnipeQueryActive()
+	return activeSnipeBatch ~= nil
+		or pendingSnipeDetailItemID ~= nil
+		or self:IsSnipePurchaseActive()
 end
 
 function ns:RefreshSnipeBar()

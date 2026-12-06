@@ -366,7 +366,7 @@ function ns:GetRemainingCraftableCount(recipeID, includeBank)
 end
 
 -- Добавление или слияние команды в очередь со строгим сохранением топологического порядка (DAG)
-local function InsertOrMergeStep(queue, step)
+local function InsertOrMergeStep(queue, step, newConsumerStart)
 	local rec = ns:GetRecipeRecord(step.recipeID)
 	local neededItems = {}
 	if rec then
@@ -385,10 +385,12 @@ local function InsertOrMergeStep(queue, step)
 		end
 	end
 
-	-- 2. Если это промежуточный крафт, желательно поставить его до первого потребителя (после minIndex)
+	-- 2. Если это промежуточный крафт, ставим его до первого нового потребителя (после minIndex),
+	-- чтобы более ранний шаг очереди без собственного подкрафта не «перехватил» чужие полуфабрикаты
 	local maxIndex = #queue
+	local consumerScanStart = math.max(minIndex, newConsumerStart or 1)
 	if step.isSubcraft and outItemID and outItemID > 0 then
-		for i = minIndex, #queue do
+		for i = consumerScanStart, #queue do
 			local qRec = ns:GetRecipeRecord(queue[i].recipeID)
 			if qRec then
 				for _, r in ipairs(qRec.reagents) do
@@ -464,7 +466,7 @@ function ns:QueueAddRecipe(recipeID, count, autoSubcrafts, silent, craftPlan)
 			local deficit = totalNeed - useFromAvail
 
 			local planChoice = craftPlan and craftPlan[reagent.itemID]
-			if autoSubcrafts and planChoice ~= false and deficit > 0 and not self:IsVendorItem(reagent.itemID) then
+			if autoSubcrafts and deficit > 0 and not self:IsVendorItem(reagent.itemID) then
 				local prodRecipeID, prodUnitCraft
 				if type(planChoice) == "number" and self:IsRecipeLearned(planChoice) then
 					prodRecipeID = planChoice
@@ -475,10 +477,10 @@ function ns:QueueAddRecipe(recipeID, count, autoSubcrafts, silent, craftPlan)
 					local prodRec = self:GetRecipeRecord(prodRecipeID)
 					if prodRec and (prodRec.numMade or 1) > 0 then
 						local subCrafts = math.ceil(deficit / prodRec.numMade)
-						-- Если крафт полуфабриката дороже готового на АХ (напр., Тонкая кожа из 3 Обрывков),
-						-- ставим подкрафт только на количество, которое реально можно скрафтить из уже имеющегося сырья
+						-- Если план GPH советует покупать полуфабрикат (planChoice == false) или крафт дороже готового на АХ,
+						-- ставим подкрафт только на количество, которое реально можно скрафтить из уже имеющегося сырья (сумки + банк)
 						local ahP = (planChoice == nil) and self.GetAuctionPrice and self:GetAuctionPrice(reagent.itemID) or nil
-						if ahP and ahP > 0 and prodUnitCraft and prodUnitCraft > ahP then
+						if planChoice == false or (ahP and ahP > 0 and prodUnitCraft and prodUnitCraft > ahP) then
 							local canFromHave = math.huge
 							for _, pr in ipairs(prodRec.reagents or {}) do
 								if pr.itemID and (pr.quantity or 0) > 0 and not self:IsVendorItem(pr.itemID) then
@@ -517,8 +519,9 @@ function ns:QueueAddRecipe(recipeID, count, autoSubcrafts, silent, craftPlan)
 
 	Expand(recipeID, count, false)
 
+	local newConsumerStart = #queue + 1
 	for _, step in ipairs(staged) do
-		InsertOrMergeStep(queue, step)
+		InsertOrMergeStep(queue, step, newConsumerStart)
 	end
 	wipe(suppressedSubcrafts)
 
