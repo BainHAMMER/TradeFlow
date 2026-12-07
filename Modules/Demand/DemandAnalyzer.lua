@@ -958,6 +958,9 @@ function ns:RunDemandScan(silent)
 		end
 		return false
 	end
+	if self.IsAhScanActive and self:IsAhScanActive() then
+		return false
+	end
 	if not (C_AuctionHouse and C_AuctionHouse.SearchForItemKeys) then
 		return false
 	end
@@ -1051,6 +1054,12 @@ evFrame:SetScript("OnEvent", function(_, event, arg1)
 	end
 end)
 
+function ns:AbortActiveDemandScan()
+	if activeDemandBatch then
+		FinishDemandBatch(true, true)
+	end
+end
+
 function ns:OnNeutralModeChanged()
 	autoFillCache = nil
 	CancelAutoScanTimer()
@@ -1058,6 +1067,9 @@ function ns:OnNeutralModeChanged()
 		FinishDemandBatch(true)
 	elseif self:IsDemandAutoScanEnabled() and self.IsAuctionHouseOpen and self.IsAuctionHouseOpen() and not IsNeutralBlocked() then
 		ScheduleInitialDemandScanOnAhOpen()
+	end
+	if self.RefreshAhScanBar then
+		self:RefreshAhScanBar()
 	end
 	BumpDemandRev()
 end
