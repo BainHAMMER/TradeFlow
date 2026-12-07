@@ -470,7 +470,15 @@ ns.Locales.en = {
 	["DEMAND_SRC_MANUAL"] = "[Manual]",
 	["DEMAND_SRC_AUTO"] = "[Auto]",
 	["OPT_NEUTRAL_DB"] = "Separate Neutral AH database",
-	["OPT_NEUTRAL_DB_TIP"] = "Maintain separate prices, stock, and demand stats for the Neutral Auction House (Booty Bay, Gadgetzan, Everlook) with a 15% cut instead of 5%. When disabled, Neutral AH will not overwrite your main faction database while Sniper still catches cheap deals.",
+	["OPT_NEUTRAL_DB_TIP"] = "Maintain separate prices, stock, and demand stats for the Neutral Auction House (Booty Bay, Gadgetzan, Everlook) with a 15% cut instead of 5%. Shows an 'AH 5% / Neut 15%' switcher button in the window header. When disabled, Neutral AH will not overwrite your main faction database while Sniper still catches cheap deals.",
+	["HEADER_MARKET_FACTION"] = "AH 5%",
+	["HEADER_MARKET_NEUTRAL"] = "Neut 15%",
+	["HEADER_MARKET_TIP_TITLE"] = "Auction House Database",
+	["HEADER_MARKET_TIP_CUR_FACTION"] = "Active: |cff88ff88Faction AH (5% cut)|r",
+	["HEADER_MARKET_TIP_CUR_NEUTRAL"] = "Active: |cffffd100Neutral AH (15% cut)|r",
+	["HEADER_MARKET_TIP_COUNT"] = "Saved in Neutral AH DB: %d items",
+	["HEADER_MARKET_TIP_HINT"] = "Left-click to switch between Faction and Neutral AH databases. Also switches automatically when opening an Auction House.",
 	["DEMAND_NEUTRAL_SKIP"] = "Demand: sampling skipped on Neutral AH (enable 'Separate Neutral AH database' in Settings to track neutral demand separately).",
+	["ITEM_RESOLVE_SEARCHING"] = "Searching for '%s' in item database...",
 }
 
