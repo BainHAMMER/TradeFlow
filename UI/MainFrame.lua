@@ -2625,9 +2625,17 @@ function ns:ToggleSettingsFrame()
 							if ns.RefreshNeutralMarketButton then
 								ns:RefreshNeutralMarketButton()
 							end
-						elseif o.key == "autoSubcrafts" and checked and ns.ReconcileQueueSubcrafts then
-							if ns:ReconcileQueueSubcrafts() and ns.OnQueueUpdated then
+						elseif o.key == "autoSubcrafts" then
+							local subChanged = checked and ns.ReconcileQueueSubcrafts and ns:ReconcileQueueSubcrafts() or false
+							local altChanged = ns.SyncAltDelegatedOrders and ns:SyncAltDelegatedOrders(checked) or false
+							if (subChanged or altChanged) and ns.OnQueueUpdated then
 								ns:OnQueueUpdated(true)
+							end
+						elseif o.key == "profitIncludeAlts" then
+							if ns.SyncAltDelegatedOrders and ns:SyncAltDelegatedOrders(checked) and ns.OnQueueUpdated then
+								ns:OnQueueUpdated(true)
+							elseif ns.queueRev then
+								ns.queueRev = ns.queueRev + 1
 							end
 						end
 						if o.invalidatePrices and ns.InvalidatePrices then

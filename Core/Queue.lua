@@ -9,6 +9,7 @@ ns.queueRev = 1
 
 local suppressedSubcrafts = {}
 local reconcilingSubcrafts = false
+local syncingAltOrders = false
 
 local remPoolCache = {
 	invRev = -1,
@@ -699,10 +700,14 @@ function ns:GetShoppingList()
 			local inBank = self:GetBankCount(itemID)
 			local inMail = self.GetPendingMailCount and self:GetPendingMailCount(itemID) or 0
 			local altTotal, alts = self:GetAltCounts(itemID)
+			local altQueued, altQueueChar = 0, nil
+			if self.GetAltQueuedCount then
+				altQueued, altQueueChar = self:GetAltQueuedCount(itemID)
+			end
 			local isVendor = self:IsVendorItem(itemID)
 			local unitPrice = isVendor and self:GetVendorPrice(itemID) or self:GetAuctionPrice(itemID)
 			local source = isVendor and "vendor" or (unitPrice and "ah" or "unknown")
-			local toBuy = math.max(0, missing - inBank - inMail)
+			local toBuy = math.max(0, missing - inBank - inMail - (altQueued or 0))
 			local cost = (unitPrice and toBuy > 0) and (unitPrice * toBuy) or nil
 			if cost then
 				totalCost = totalCost + cost
@@ -718,6 +723,8 @@ function ns:GetShoppingList()
 				inMail = inMail,
 				altTotal = altTotal,
 				alts = alts,
+				altQueued = altQueued or 0,
+				altQueueChar = altQueueChar,
 				source = source,
 				unitPrice = unitPrice,
 				totalCost = cost,
@@ -776,7 +783,398 @@ function ns:ProcessQueue()
 	end
 end
 
+local function IsSoulboundItemID(itemID)
+	if not (itemID and itemID > 0 and C_Item and C_Item.GetItemInfo) then
+		return false
+	end
+	local ok, _, _, _, _, _, _, _, _, _, _, _, _, _, bindType = pcall(C_Item.GetItemInfo, itemID)
+	return ok and bindType == 1
+end
+
+local function AltKnowsRecipe(cData, recipeID, rec)
+	if not (type(cData) == "table" and type(cData.learned) == "table" and cData.learned[recipeID]) then
+		return false
+	end
+	if type(cData.professions) == "table" and next(cData.professions) ~= nil then
+		local sl = rec and rec.skillLine
+		if not (sl and cData.professions[sl] ~= nil) then
+			return false
+		end
+	end
+	return true
+end
+
+local function CalcAltDirectCrafts(cData, rec, simPool)
+	if not (rec and rec.reagents and #rec.reagents > 0) then
+		return 0
+	end
+	local canHave = math.huge
+	for _, r in ipairs(rec.reagents) do
+		if r.itemID and (r.quantity or 0) > 0 and not ns:IsVendorItem(r.itemID) then
+			local have = simPool and (simPool[r.itemID] or 0)
+				or (((cData.bags and cData.bags[r.itemID]) or 0) + ((cData.bank and cData.bank[r.itemID]) or 0))
+			canHave = math.min(canHave, math.floor(math.max(0, have) / r.quantity))
+		end
+	end
+	if canHave == math.huge then
+		return 0
+	end
+	return canHave
+end
+
+local function FindBestAltProducer(self, itemID, myKey, altSimPools)
+	if not (itemID and itemID > 0 and self.realmDB and self.realmDB.chars and self.ItemProducedBy) then
+		return nil, nil, nil, 0
+	end
+	if self:IsVendorItem(itemID) or IsSoulboundItemID(itemID) then
+		return nil, nil, nil, 0
+	end
+	local producers = self.ItemProducedBy[itemID]
+	if not producers or #producers == 0 then
+		return nil, nil, nil, 0
+	end
+	local altNames = {}
+	for cKey in pairs(self.realmDB.chars) do
+		if cKey ~= myKey then
+			altNames[#altNames + 1] = cKey
+		end
+	end
+	table.sort(altNames)
+
+	local bestAlt, bestRecipeID, bestUnitCost, bestCanHave = nil, nil, math.huge, 0
+	for _, altKey in ipairs(altNames) do
+		local cData = self.realmDB.chars[altKey]
+		local simPool = altSimPools and altSimPools[altKey]
+		for _, rID in ipairs(producers) do
+			local rec = self:GetRecipeRecord(rID)
+			if rec and rec.reagents and #rec.reagents > 0 and (rec.numMade or 1) > 0 and AltKnowsRecipe(cData, rID, rec) then
+				local unitCost = EstimateProducerUnitCost(rID, {}, false, nil, rec.skillLine) or 1e15
+				local canHave = CalcAltDirectCrafts(cData, rec, simPool)
+				local isBetter = (not bestAlt)
+					or (canHave > 0 and bestCanHave == 0)
+					or ((canHave > 0) == (bestCanHave > 0) and unitCost < bestUnitCost)
+				if isBetter then
+					bestAlt = altKey
+					bestRecipeID = rID
+					bestUnitCost = unitCost
+					bestCanHave = canHave
+				end
+			end
+		end
+	end
+	if not bestAlt then
+		return nil, nil, nil, 0
+	end
+	return bestAlt, bestRecipeID, (bestUnitCost < 1e14 and bestUnitCost or nil), bestCanHave
+end
+
+function ns:GetAltQueuedCount(itemID)
+	if not (itemID and itemID > 0 and self.realmDB and self.realmDB.chars) then
+		return 0, nil
+	end
+	if not (self.db and self.db.options and self.db.options.profitIncludeAlts == true) then
+		return 0, nil
+	end
+	local myKey = (self.CharKey and self:CharKey()) or ""
+	if myKey == "" then
+		return 0, nil
+	end
+	local total = 0
+	local firstAlt = nil
+	local altNames = {}
+	for cKey in pairs(self.realmDB.chars) do
+		if cKey ~= myKey then
+			altNames[#altNames + 1] = cKey
+		end
+	end
+	table.sort(altNames)
+	for _, altKey in ipairs(altNames) do
+		local cData = self.realmDB.chars[altKey]
+		if type(cData) == "table" and type(cData.queue) == "table" then
+			for _, step in ipairs(cData.queue) do
+				if step.forAlt == myKey and step.recipeID then
+					local rec = self:GetRecipeRecord(step.recipeID)
+					if rec and rec.outputItemID == itemID then
+						local qty = (step.count or 1) * math.max(1, rec.numMade or 1)
+						total = total + qty
+						if not firstAlt then
+							firstAlt = altKey
+						end
+					end
+				end
+			end
+		end
+	end
+	return total, firstAlt
+end
+
+-- Декларативная синхронизация межальтовых подкрафтов (forAlt = myKey):
+-- при включённых «Учитывать альтов» и «Добавлять промежуточные реагенты» делегирует
+-- недостающие промежуточные предметы в очередь альта, который знает рецепт, и подчищает
+-- устаревшие заказы при изменении/очистке очереди.
+function ns:SyncAltDelegatedOrders(notify)
+	if syncingAltOrders or not (self.realmDB and self.realmDB.chars) then
+		return false
+	end
+	local myKey = (self.CharKey and self:CharKey()) or ""
+	if myKey == "" then
+		return false
+	end
+	syncingAltOrders = true
+
+	local includeAlts = (self.db and self.db.options and self.db.options.profitIncludeAlts == true)
+	local autoSub = not (self.db and self.db.options and self.db.options.autoSubcrafts == false)
+
+	local desiredByAlt = {} -- [altKey] = { { recipeID, skillLine, count, isPrimary, itemID }, ... }
+	if includeAlts and autoSub then
+		local queue = self:GetQueue()
+		local virtualPool = {}
+		local ownDeficit = {}
+		local defOrder = {}
+		local seenDef = {}
+
+		for _, cmd in ipairs(queue) do
+			-- Делегируем только потребности собственных шагов (исключает циклы между альтами)
+			if not cmd.forAlt then
+				local rec = self:GetRecipeRecord(cmd.recipeID)
+				if rec then
+					for _, r in ipairs(rec.reagents or {}) do
+						local id = r.itemID
+						local need = r.quantity * (cmd.count or 1)
+						if virtualPool[id] == nil then
+							local inBags = self:GetBagCount(id) or 0
+							local inBank = self:GetBankCount(id) or 0
+							local inMail = self.GetPendingMailCount and self:GetPendingMailCount(id) or 0
+							virtualPool[id] = inBags + inBank + inMail
+						end
+						local take = math.min(math.max(0, virtualPool[id]), need)
+						virtualPool[id] = virtualPool[id] - take
+						local short = need - take
+						if short > 0 then
+							ownDeficit[id] = (ownDeficit[id] or 0) + short
+							if not seenDef[id] then
+								seenDef[id] = true
+								defOrder[#defOrder + 1] = id
+							end
+						end
+					end
+					if rec.outputItemID and rec.outputItemID > 0 then
+						local outID = rec.outputItemID
+						if virtualPool[outID] == nil then
+							local inBags = self:GetBagCount(outID) or 0
+							local inBank = self:GetBankCount(outID) or 0
+							local inMail = self.GetPendingMailCount and self:GetPendingMailCount(outID) or 0
+							virtualPool[outID] = inBags + inBank + inMail
+						end
+						virtualPool[outID] = virtualPool[outID] + ((cmd.count or 1) * math.max(1, rec.numMade or 1))
+					end
+				end
+			end
+		end
+
+		-- Подготавливаем виртуальные остатки каждого альта (минус его собственные шаги очереди)
+		local altSimPools = {}
+		for altKey, cData in pairs(self.realmDB.chars) do
+			if altKey ~= myKey and type(cData) == "table" then
+				local pool = {}
+				setmetatable(pool, {
+					__index = function(t, id)
+						local v = ((cData.bags and cData.bags[id]) or 0) + ((cData.bank and cData.bank[id]) or 0)
+						rawset(t, id, v)
+						return v
+					end,
+				})
+				for _, qStep in ipairs(cData.queue or {}) do
+					if qStep.forAlt ~= myKey then
+						local qRec = self:GetRecipeRecord(qStep.recipeID)
+						if qRec then
+							for _, r in ipairs(qRec.reagents or {}) do
+								pool[r.itemID] = math.max(0, pool[r.itemID] - r.quantity * (qStep.count or 1))
+							end
+							if qRec.outputItemID and qRec.outputItemID > 0 then
+								pool[qRec.outputItemID] = pool[qRec.outputItemID] + ((qStep.count or 1) * math.max(1, qRec.numMade or 1))
+							end
+						end
+					end
+				end
+				altSimPools[altKey] = pool
+			end
+		end
+
+		local function ExpandOnAlt(altKey, cData, simPool, recipeID, crafts, isPrimary, outItemID, depth, visiting, outList)
+			if crafts <= 0 or depth > 2 or visiting[recipeID] then
+				return
+			end
+			local rec = self:GetRecipeRecord(recipeID)
+			if not rec then
+				return
+			end
+			visiting[recipeID] = true
+			for _, r in ipairs(rec.reagents or {}) do
+				local need = r.quantity * crafts
+				local have = math.max(0, simPool[r.itemID] or 0)
+				local take = math.min(have, need)
+				simPool[r.itemID] = have - take
+				local def = need - take
+				if def > 0 and depth < 2 and not self:IsVendorItem(r.itemID) then
+					local prods = self.ItemProducedBy and self.ItemProducedBy[r.itemID]
+					local subID, subRec, subUnit = nil, nil, math.huge
+					if prods then
+						for _, pID in ipairs(prods) do
+							if not visiting[pID] then
+								local pRec = self:GetRecipeRecord(pID)
+								if pRec and pRec.reagents and #pRec.reagents > 0 and (pRec.numMade or 1) > 0 and AltKnowsRecipe(cData, pID, pRec) then
+									local u = EstimateProducerUnitCost(pID, visiting, false, nil, pRec.skillLine) or 1e15
+									if not subID or u < subUnit then
+										subID = pID
+										subRec = pRec
+										subUnit = u
+									end
+								end
+							end
+						end
+					end
+					if subID and subRec then
+						local subCrafts = math.ceil(def / math.max(1, subRec.numMade or 1))
+						local ahP = self.GetAuctionPrice and self:GetAuctionPrice(r.itemID) or nil
+						if ahP and ahP > 0 and subUnit < 1e14 and subUnit > ahP then
+							subCrafts = math.min(subCrafts, CalcAltDirectCrafts(cData, subRec, simPool))
+						end
+						if subCrafts > 0 then
+							ExpandOnAlt(altKey, cData, simPool, subID, subCrafts, false, r.itemID, depth + 1, visiting, outList)
+							simPool[r.itemID] = math.max(0, (simPool[r.itemID] or 0) - math.min(def, subCrafts * math.max(1, subRec.numMade or 1)))
+						end
+					end
+				end
+			end
+			if rec.outputItemID and rec.outputItemID > 0 then
+				simPool[rec.outputItemID] = (simPool[rec.outputItemID] or 0) + (crafts * math.max(1, rec.numMade or 1))
+			end
+			visiting[recipeID] = nil
+			outList[#outList + 1] = {
+				recipeID = recipeID,
+				skillLine = rec.skillLine,
+				count = crafts,
+				isPrimary = isPrimary,
+				itemID = outItemID or rec.outputItemID,
+			}
+		end
+
+		for _, itemID in ipairs(defOrder) do
+			local def = ownDeficit[itemID] or 0
+			local altHave = self.GetAltCounts and (select(1, self:GetAltCounts(itemID)) or 0) or 0
+			local remDef = def - altHave
+			if remDef > 0 and not self:FindBestLearnedProducer(itemID) then
+				local altKey, altRecID, unitCraft, altCanHave = FindBestAltProducer(self, itemID, myKey, altSimPools)
+				if altKey and altRecID then
+					local altRec = self:GetRecipeRecord(altRecID)
+					local numMade = math.max(1, (altRec and altRec.numMade) or 1)
+					local crafts = math.ceil(remDef / numMade)
+					local ahP = self.GetAuctionPrice and self:GetAuctionPrice(itemID) or nil
+					if ahP and ahP > 0 and unitCraft and unitCraft > ahP then
+						crafts = math.min(crafts, altCanHave)
+					end
+					if crafts > 0 then
+						desiredByAlt[altKey] = desiredByAlt[altKey] or {}
+						ExpandOnAlt(altKey, self.realmDB.chars[altKey], altSimPools[altKey], altRecID, crafts, true, itemID, 0, {}, desiredByAlt[altKey])
+					end
+				end
+			end
+		end
+	end
+
+	-- Применяем diff к очередям альтов (трогаем ТОЛЬКО шаги с forAlt == myKey)
+	local anyChanged = false
+	for altKey, cData in pairs(self.realmDB.chars) do
+		if altKey ~= myKey and type(cData) == "table" then
+			local rawDesired = desiredByAlt[altKey] or {}
+			-- Схлопываем одинаковые рецепты в desired с сохранением топологического порядка
+			local mergedDesired = {}
+			local mergedByRec = {}
+			for _, d in ipairs(rawDesired) do
+				local prev = mergedByRec[d.recipeID]
+				if prev then
+					prev.count = prev.count + d.count
+					if d.isPrimary then
+						prev.isPrimary = true
+					end
+				else
+					local copy = {
+						recipeID = d.recipeID,
+						skillLine = d.skillLine,
+						count = d.count,
+						isPrimary = d.isPrimary,
+						itemID = d.itemID,
+					}
+					mergedDesired[#mergedDesired + 1] = copy
+					mergedByRec[d.recipeID] = copy
+				end
+			end
+
+			local oldByRec = {}
+			local hadForAlt = false
+			if type(cData.queue) == "table" then
+				for _, s in ipairs(cData.queue) do
+					if s.forAlt == myKey and s.recipeID then
+						hadForAlt = true
+						oldByRec[s.recipeID] = (oldByRec[s.recipeID] or 0) + (s.count or 1)
+					end
+				end
+			end
+
+			if hadForAlt or #mergedDesired > 0 then
+				cData.queue = cData.queue or {}
+				local newQueue = {}
+				for _, s in ipairs(cData.queue) do
+					if s.forAlt ~= myKey then
+						newQueue[#newQueue + 1] = s
+					end
+				end
+				for _, d in ipairs(mergedDesired) do
+					newQueue[#newQueue + 1] = {
+						recipeID = d.recipeID,
+						skillLine = d.skillLine,
+						count = d.count,
+						isSubcraft = true,
+						forAlt = myKey,
+					}
+				end
+				local same = (#newQueue == #cData.queue)
+				if same then
+					for i = 1, #newQueue do
+						local a, b = newQueue[i], cData.queue[i]
+						if a.recipeID ~= b.recipeID or a.count ~= b.count or a.forAlt ~= b.forAlt then
+							same = false
+							break
+						end
+					end
+				end
+				if not same then
+					cData.queue = newQueue
+					anyChanged = true
+					if notify and self.Print and L["QUEUE_ALT_DELEGATED_MSG"] then
+						for _, d in ipairs(mergedDesired) do
+							local prevCnt = oldByRec[d.recipeID] or 0
+							if d.isPrimary and d.count > prevCnt then
+								local rName, _, _, _, _, hex = self:GetRecipeDisplay(d.recipeID)
+								local label = (hex or "|cffffffff") .. (rName or ("#" .. d.recipeID)) .. "|r"
+								self:Print(string.format(L["QUEUE_ALT_DELEGATED_MSG"], label, d.count, altKey))
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	syncingAltOrders = false
+	return anyChanged
+end
+
 function ns:OnQueueUpdated(fromCraft)
+	if self.SyncAltDelegatedOrders then
+		self:SyncAltDelegatedOrders(fromCraft ~= true)
+	end
 	self.queueRev = (self.queueRev or 1) + 1
 	if self.ScheduleAuctionatorSync then
 		self:ScheduleAuctionatorSync(fromCraft == true)
@@ -1103,7 +1501,14 @@ function ns:ReconcileQueueSubcrafts()
 end
 
 function ns:OnInventoryUpdated()
+	local qChanged = false
 	if self.ReconcileQueueSubcrafts and self:ReconcileQueueSubcrafts() then
+		qChanged = true
+	end
+	if self.SyncAltDelegatedOrders and self:SyncAltDelegatedOrders(false) then
+		qChanged = true
+	end
+	if qChanged then
 		self.queueRev = (self.queueRev or 1) + 1
 	end
 	if self.ScheduleAuctionatorSync then
