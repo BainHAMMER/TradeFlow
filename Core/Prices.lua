@@ -389,6 +389,7 @@ function ns:GetItemSellPrice(itemID)
 	return (self.db and self.db.sellPrices and self.db.sellPrices[itemID]) or 0
 end
 
+local AUCTIONATOR_DAY_0_FALLBACK = 1577836800 -- 2020-01-01 00:00:00 UTC
 local NATIVE_PRICE_MAX_AGE = 30 * 86400
 local NATIVE_HISTORY_KEEP_DAYS = 28
 
@@ -820,7 +821,6 @@ end
 local MAX_TIME_SLOT_ITEMS = 400
 local TIME_SLOT_SAMPLE_COOLDOWN = 1800 -- не чаще раза в 30 мин на предмет/слот
 local lastTimeSlotSampleAt = {}
-local AUCTIONATOR_DAY_0_FALLBACK = 1577836800 -- 2020-01-01 00:00:00 UTC
 
 local function GetCurrentTimeSlot()
 	local h = tonumber(date and date("%H")) or 12
