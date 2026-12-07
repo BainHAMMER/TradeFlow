@@ -397,7 +397,9 @@ function ns:RenderQueueOrShoppingRows()
 				row.icon:SetTexture(icon)
 
 				local prefix = step.isSubcraft and L["QUEUE_SUBCRAFT_BADGE"] or ""
-				row.title:SetText(string.format("%s%s%s|r |cffffd100x%d|r", prefix, hex or "|cffffffff", name, step.count or 1))
+				local altTag = (step.forAlt and step.forAlt ~= "")
+					and (" " .. string.format(L["QUEUE_FOR_ALT_BADGE"], step.forAlt)) or ""
+				row.title:SetText(string.format("%s%s%s|r |cffffd100x%d|r%s", prefix, hex or "|cffffffff", name, step.count or 1, altTag))
 
 				local rec = self:GetRecipeRecord(step.recipeID)
 				local stepSL = (rec and rec.skillLine) or step.skillLine
@@ -469,13 +471,21 @@ function ns:RenderQueueOrShoppingRows()
 				local name, icon, _, _, _, hex = self:GetItemDisplay(item.itemID)
 				row.icon:SetTexture(icon)
 				local buyCount = (item.toBuy ~= nil) and item.toBuy or item.missing
-				row.title:SetText(string.format("%s%s|r |cffff6666x%d|r", hex or "|cffffffff", name, buyCount))
+				local isAltOnly = (buyCount <= 0 and item.altQueued and item.altQueued > 0)
+				if isAltOnly then
+					row.title:SetText(string.format("%s%s|r |cff66ccffx%d|r", hex or "|cffffffff", name, item.altQueued))
+				else
+					row.title:SetText(string.format("%s%s|r |cffff6666x%d|r", hex or "|cffffffff", name, buyCount))
+				end
 
 				local extraText = ""
 				if item.inMail and item.inMail > 0 then
 					extraText = extraText .. string.format(L["SHOPPING_MAIL_INFO"], item.inMail)
 				end
 				local includeAlts = ns.db and ns.db.options and ns.db.options.profitIncludeAlts == true
+				if includeAlts and item.altQueued and item.altQueued > 0 and item.altQueueChar then
+					extraText = extraText .. string.format(L["SHOPPING_ALT_QUEUE_INFO"], item.altQueued, item.altQueueChar)
+				end
 				if includeAlts and item.altTotal and item.altTotal > 0 and item.alts and item.alts[1] then
 					extraText = extraText .. string.format(L["SHOPPING_ALT_INFO"], item.altTotal, item.alts[1].name)
 				end
@@ -492,7 +502,11 @@ function ns:RenderQueueOrShoppingRows()
 					srcLabel,
 					ns.FormatMoney(item.unitPrice)
 				))
-				row.rightText:SetText(ns.FormatMoney(item.totalCost))
+				if isAltOnly and item.altQueueChar then
+					row.rightText:SetText("|cff66ccff[" .. item.altQueueChar .. "]|r")
+				else
+					row.rightText:SetText(ns.FormatMoney(item.totalCost))
+				end
 			else
 				row:Hide()
 			end
@@ -511,7 +525,7 @@ function ns:RefreshQueueAndShoppingView()
 	local shopping = {}
 	for _, item in ipairs(fullShopping) do
 		local buyQty = item.toBuy ~= nil and item.toBuy or item.missing
-		if buyQty > 0 then
+		if buyQty > 0 or (item.altQueued and item.altQueued > 0) then
 			shopping[#shopping + 1] = item
 		end
 	end
