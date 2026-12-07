@@ -2098,7 +2098,7 @@ local function IsCommodityItem(itemID)
 end
 
 RequestTopSnipeHitDetails = function()
-	if activeSnipeBatch or pendingBuy or not IsAuctionHouseOpen() then
+	if activeSnipeBatch or pendingBuy or (ns.IsAhScanActive and ns:IsAhScanActive()) or not IsAuctionHouseOpen() then
 		return
 	end
 	if not (C_AuctionHouse and C_AuctionHouse.SendSearchQuery) then

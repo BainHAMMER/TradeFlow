@@ -1376,6 +1376,9 @@ for _, ev in ipairs({
 end
 
 local function ProcessBrowseResults(results)
+	if ns.IsAhScanActive and ns:IsAhScanActive() then
+		return
+	end
 	if type(results) ~= "table" or #results == 0 then
 		return
 	end

@@ -612,6 +612,7 @@ function ns:StartFullAhScan()
 	scanToken = scanToken + 1
 	local tok = scanToken
 	local now = time and time() or 0
+	local prevFullTs = lastFullScanByMarket[marketKey]
 	lastFullScanByMarket[marketKey] = now
 	activeScan = {
 		token = tok,
@@ -635,6 +636,7 @@ function ns:StartFullAhScan()
 	ns:RefreshAhScanBar()
 	local ok = pcall(C_AuctionHouse.ReplicateItems)
 	if not ok then
+		lastFullScanByMarket[marketKey] = prevFullTs
 		FinishAhScan(true, false)
 		return false
 	end
