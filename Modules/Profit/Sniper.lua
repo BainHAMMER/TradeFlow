@@ -305,6 +305,10 @@ ScheduleNextSnipeAutoScan = function(delayOverride)
 			ScheduleNextSnipeAutoScan(2.0)
 			return
 		end
+		if ns.IsAhScanActive and ns:IsAhScanActive() then
+			ScheduleNextSnipeAutoScan(2.0)
+			return
+		end
 		-- Пауза, если игрок на вкладке выставления лотов (Blizzard Sell или Auctionator Selling)
 		local onSellTab = (AuctionatorSellingFrame and AuctionatorSellingFrame:IsVisible())
 			or (AuctionHouseFrame and AuctionHouseFrame.displayMode and Enum and Enum.AuctionHouseDisplayMode
@@ -1778,6 +1782,10 @@ local function CancelSnipeBatch(silent)
 	end
 end
 
+function ns:CancelActiveSnipeScan()
+	CancelSnipeBatch(true)
+end
+
 local SendNextSnipeBatchChunk
 local RequestTopSnipeHitDetails
 
@@ -2090,7 +2098,7 @@ local function IsCommodityItem(itemID)
 end
 
 RequestTopSnipeHitDetails = function()
-	if activeSnipeBatch or pendingBuy or not IsAuctionHouseOpen() then
+	if activeSnipeBatch or pendingBuy or (ns.IsAhScanActive and ns:IsAhScanActive()) or not IsAuctionHouseOpen() then
 		return
 	end
 	if not (C_AuctionHouse and C_AuctionHouse.SendSearchQuery) then

@@ -2383,6 +2383,9 @@ function ns:RefreshMainWindow()
 	if self.RefreshNeutralMarketButton then
 		self:RefreshNeutralMarketButton()
 	end
+	if self.RefreshAhScanBar then
+		self:RefreshAhScanBar()
+	end
 	self:ApplyUIScale()
 	self:ApplyWindowLayout(false)
 	local opts = (self.db and self.db.options) or {}
