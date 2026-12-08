@@ -476,6 +476,7 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 		local n = craftsCount or 1
 		local cost = 0
 		local ahPenalty = 0
+		local hasNonSelf = false
 		for _, b in ipairs(cand.reagents) do
 			local prodAvail = (state.produced and state.produced[b.itemID]) or 0
 			local need = b.quantity * n
@@ -492,6 +493,8 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 				if isSelfMode then
 					-- В режиме «Самообеспечение» реагенты на руках бесплатны (макс. приоритет),
 					-- добываемые своей профой имеют малый вес труда, а недобываемые штрафуются
+					-- пропорционально их стоимости в золоте (а не числу штук, чтобы 2 дешёвые ткани
+					-- не проигрывали 1 дорогому Арканитовому слитку)
 					local toBuy = rem - fromBase
 					if toBuy > 0 then
 						if self.IsVendorItem and self:IsVendorItem(b.itemID) then
@@ -499,8 +502,10 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 						elseif IsSelfGatherable(b.itemID) then
 							cost = cost + toBuy * 5000
 						else
+							hasNonSelf = true
+							local effUnit = (unitPrice and unitPrice > 0) and unitPrice or 10000
 							cost = cost + toBuy * unitPrice
-							ahPenalty = ahPenalty + toBuy * 10000000
+							ahPenalty = ahPenalty + toBuy * effUnit * 20
 						end
 					end
 				else
@@ -520,6 +525,9 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 					end
 				end
 			end
+		end
+		if isSelfMode and hasNonSelf then
+			ahPenalty = ahPenalty + 500000
 		end
 		return cost, ahPenalty
 	end
