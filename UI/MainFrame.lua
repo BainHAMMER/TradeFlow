@@ -231,6 +231,27 @@ function ns:ApplyUIScale(skipSave)
 	end
 end
 
+function ns:RefreshNeutralMarketButton()
+	local f = self.mainFrame
+	local btn = f and f.neutralMarketBtn
+	if not btn then
+		return
+	end
+	local opts = (self.db and self.db.options) or {}
+	local compact = (opts.windowMinimized == true) or (opts.leftCollapsed == true)
+	local enabled = self.IsNeutralSeparateDBEnabled and self:IsNeutralSeparateDBEnabled()
+	btn:SetShown((not compact) and enabled == true)
+	if not enabled then
+		return
+	end
+	local isNeutral = self.IsNeutralMarketActive and self:IsNeutralMarketActive()
+	if isNeutral then
+		btn:SetText("|cffffd100" .. L["HEADER_MARKET_NEUTRAL"] .. "|r")
+	else
+		btn:SetText(L["HEADER_MARKET_FACTION"])
+	end
+end
+
 function ns:ApplyWindowLayout(keepTopRight)
 	local f = self.mainFrame
 	if not f then
@@ -262,6 +283,9 @@ function ns:ApplyWindowLayout(keepTopRight)
 	end
 	if f.blizzBtn then
 		f.blizzBtn:SetShown(not compact)
+	end
+	if self.RefreshNeutralMarketButton then
+		self:RefreshNeutralMarketButton()
 	end
 
 	local compactW = WIN_W - LEFT_W - 8
@@ -811,6 +835,38 @@ function ns:CreateMainFrame()
 	end)
 	blizzBtn:SetScript("OnLeave", GameTooltip_Hide)
 	f.blizzBtn = blizzBtn
+
+	local neutralMarketBtn = CreateFrame("Button", nil, header, "UIPanelButtonTemplate")
+	neutralMarketBtn:SetSize(78, 22)
+	neutralMarketBtn:SetPoint("RIGHT", blizzBtn, "LEFT", -4, 0)
+	neutralMarketBtn:SetScript("OnClick", function()
+		if ns.ToggleNeutralMarketView then
+			ns:ToggleNeutralMarketView()
+		end
+	end)
+	neutralMarketBtn:SetScript("OnEnter", function(self)
+		local isNeutral = ns.IsNeutralMarketActive and ns:IsNeutralMarketActive()
+		local nStock = ns.realmDB and ns.realmDB.neutral and ns.realmDB.neutral.ahStock
+		local nCount = 0
+		if type(nStock) == "table" then
+			for _, v in pairs(nStock) do
+				if type(v) == "table" and (v.price or 0) > 0 then
+					nCount = nCount + 1
+				end
+			end
+		end
+		GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+		GameTooltip:AddLine(L["HEADER_MARKET_TIP_TITLE"], 1, 0.82, 0)
+		GameTooltip:AddLine(isNeutral and L["HEADER_MARKET_TIP_CUR_NEUTRAL"] or L["HEADER_MARKET_TIP_CUR_FACTION"], 1, 1, 1, true)
+		GameTooltip:AddLine(string.format(L["HEADER_MARKET_TIP_COUNT"], nCount), 0.75, 0.88, 1, true)
+		GameTooltip:AddLine(L["HEADER_MARKET_TIP_HINT"], 0.75, 0.75, 0.75, true)
+		GameTooltip:Show()
+	end)
+	neutralMarketBtn:SetScript("OnLeave", GameTooltip_Hide)
+	f.neutralMarketBtn = neutralMarketBtn
+	if self.RefreshNeutralMarketButton then
+		self:RefreshNeutralMarketButton()
+	end
 
 	---------------------------------------------------------------------------
 	-- Левая панель: Поиск, Фильтры, Сортировка и Список рецептов
@@ -2324,6 +2380,12 @@ function ns:RefreshMainWindow()
 	f.headerIcon:SetTexture(self.ICON)
 	self:RefreshRankBarOnly()
 	f.langBtn:SetText(self.lang == "ru" and "RU" or "EN")
+	if self.RefreshNeutralMarketButton then
+		self:RefreshNeutralMarketButton()
+	end
+	if self.RefreshAhScanBar then
+		self:RefreshAhScanBar()
+	end
 	self:ApplyUIScale()
 	self:ApplyWindowLayout(false)
 	local opts = (self.db and self.db.options) or {}
@@ -2563,9 +2625,20 @@ function ns:ToggleSettingsFrame()
 							if ns.EvaluateAllSnipes then
 								ns:EvaluateAllSnipes(true)
 							end
-						elseif o.key == "autoSubcrafts" and checked and ns.ReconcileQueueSubcrafts then
-							if ns:ReconcileQueueSubcrafts() and ns.OnQueueUpdated then
+							if ns.RefreshNeutralMarketButton then
+								ns:RefreshNeutralMarketButton()
+							end
+						elseif o.key == "autoSubcrafts" then
+							local subChanged = checked and ns.ReconcileQueueSubcrafts and ns:ReconcileQueueSubcrafts() or false
+							local altChanged = ns.SyncAltDelegatedOrders and ns:SyncAltDelegatedOrders(checked) or false
+							if (subChanged or altChanged) and ns.OnQueueUpdated then
 								ns:OnQueueUpdated(true)
+							end
+						elseif o.key == "profitIncludeAlts" then
+							if ns.SyncAltDelegatedOrders and ns:SyncAltDelegatedOrders(checked) and ns.OnQueueUpdated then
+								ns:OnQueueUpdated(true)
+							elseif ns.queueRev then
+								ns.queueRev = ns.queueRev + 1
 							end
 						end
 						if o.invalidatePrices and ns.InvalidatePrices then

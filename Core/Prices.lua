@@ -389,13 +389,33 @@ function ns:GetItemSellPrice(itemID)
 	return (self.db and self.db.sellPrices and self.db.sellPrices[itemID]) or 0
 end
 
--- Возвращает: copper, source ("auctionator" | "tsm" | "neutral"), ageDays
+local AUCTIONATOR_DAY_0_FALLBACK = 1577836800 -- 2020-01-01 00:00:00 UTC
+local NATIVE_PRICE_MAX_AGE = 30 * 86400
+local NATIVE_HISTORY_KEEP_DAYS = 28
+
+local function GetNativePriceEntry(mdb, itemID)
+	local tbl = mdb and mdb.ahPrices
+	local e = tbl and tbl[itemID]
+	if type(e) == "table" and type(e.p) == "number" and e.p > 0 then
+		local now = time and time() or 0
+		local ts = tonumber(e.ts) or 0
+		local age = (now > 0 and ts > 0) and math.max(0, math.floor((now - ts) / 86400)) or 0
+		return e.p, age, ts
+	end
+	return nil, nil, 0
+end
+
+-- Возвращает: copper, source ("tradeflow" | "auctionator" | "tsm" | "neutral"), ageDays
 function ns:GetAuctionPrice(itemID, ignoreNeutral)
 	if not itemID or itemID <= 0 then
 		return nil, nil, nil
 	end
 	if not ignoreNeutral and self.IsNeutralMarketActive and self:IsNeutralMarketActive() then
 		local mdb = self.GetMarketDB and self:GetMarketDB()
+		local np, nage = GetNativePriceEntry(mdb, itemID)
+		if np then
+			return np, "neutral", nage
+		end
 		local s = mdb and mdb.ahStock and mdb.ahStock[itemID]
 		if s and type(s.price) == "number" and s.price > 0 then
 			local now = time and time() or 0
@@ -404,19 +424,28 @@ function ns:GetAuctionPrice(itemID, ignoreNeutral)
 		end
 		return nil, nil, nil
 	end
+	local nativeP, nativeAge = GetNativePriceEntry(self.realmDB, itemID)
+	local atrP, atrAge = nil, nil
 	local api = Auctionator and Auctionator.API and Auctionator.API.v1
 	if api and api.GetAuctionPriceByItemID then
 		local ok, price = pcall(api.GetAuctionPriceByItemID, ADDON_NAME, itemID)
 		if ok and type(price) == "number" and price > 0 then
-			local age = nil
+			atrP = price
 			if api.GetAuctionAgeByItemID then
 				local okAge, d = pcall(api.GetAuctionAgeByItemID, ADDON_NAME, itemID)
 				if okAge and type(d) == "number" then
-					age = d
+					atrAge = d
 				end
 			end
-			return price, "auctionator", age
 		end
+	end
+	if nativeP then
+		if not atrP or (atrAge == nil) or ((nativeAge or 0) <= atrAge) then
+			return nativeP, "tradeflow", nativeAge
+		end
+	end
+	if atrP then
+		return atrP, "auctionator", atrAge
 	end
 	if TSM_API and TSM_API.GetCustomPriceValue then
 		local ok, val = pcall(TSM_API.GetCustomPriceValue, "first(DBRecent, DBMinBuyout, DBMarket)", "i:" .. itemID)
@@ -689,19 +718,54 @@ local function PruneStockTable(stock, now, ownerDB)
 	end
 end
 
+local function PruneNativePriceDB(rDB, now)
+	if type(rDB) ~= "table" then
+		return
+	end
+	if type(rDB.ahPrices) == "table" and now > 0 then
+		for id, entry in pairs(rDB.ahPrices) do
+			if type(entry) ~= "table" or not entry.p or entry.p <= 0
+				or (entry.ts and entry.ts > 0 and (now - entry.ts) > NATIVE_PRICE_MAX_AGE)
+			then
+				rDB.ahPrices[id] = nil
+			end
+		end
+	end
+	if type(rDB.priceHistory) == "table" and now > AUCTIONATOR_DAY_0_FALLBACK then
+		local minKeepDay = math.floor((now - AUCTIONATOR_DAY_0_FALLBACK) / 86400) - NATIVE_HISTORY_KEEP_DAYS
+		for id, days in pairs(rDB.priceHistory) do
+			if type(days) ~= "table" then
+				rDB.priceHistory[id] = nil
+			else
+				for dNum in pairs(days) do
+					if type(dNum) ~= "number" or dNum < minKeepDay then
+						days[dNum] = nil
+					end
+				end
+				if next(days) == nil then
+					rDB.priceHistory[id] = nil
+				end
+			end
+		end
+	end
+end
+
 local function PruneAuctionStock()
 	local now = time and time() or 0
 	if ns.db and type(ns.db.realms) == "table" then
 		for _, rDB in pairs(ns.db.realms) do
 			if type(rDB) == "table" then
 				PruneStockTable(rDB.ahStock, now, rDB)
+				PruneNativePriceDB(rDB, now)
 				if type(rDB.neutral) == "table" then
 					PruneStockTable(rDB.neutral.ahStock, now, rDB.neutral)
+					PruneNativePriceDB(rDB.neutral, now)
 				end
 			end
 		end
 	elseif ns.realmDB then
 		PruneStockTable(ns.realmDB.ahStock, now, ns.realmDB)
+		PruneNativePriceDB(ns.realmDB, now)
 	end
 	if ns.db and type(ns.db.sellPrices) == "table" then
 		for id, price in pairs(ns.db.sellPrices) do
@@ -757,7 +821,6 @@ end
 local MAX_TIME_SLOT_ITEMS = 400
 local TIME_SLOT_SAMPLE_COOLDOWN = 1800 -- не чаще раза в 30 мин на предмет/слот
 local lastTimeSlotSampleAt = {}
-local AUCTIONATOR_DAY_0_FALLBACK = 1577836800 -- 2020-01-01 00:00:00 UTC
 
 local function GetCurrentTimeSlot()
 	local h = tonumber(date and date("%H")) or 12
@@ -772,7 +835,7 @@ local function GetCurrentTimeSlot()
 end
 
 local function RecordPriceTimeSlot(itemID, minPrice, now)
-	local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+	local mdb = ns.GetLiveAuctionMarketDB and ns:GetLiveAuctionMarketDB() or ns.realmDB
 	if not (mdb and not mdb.isTempNeutral and itemID and itemID > 0 and minPrice and minPrice > 0) then
 		return
 	end
@@ -857,8 +920,12 @@ function ns:GetItemPriceHistory(itemID, maxDays)
 	end
 	local day0 = (Auctionator and Auctionator.Constants and tonumber(Auctionator.Constants.SCAN_DAY_0))
 		or AUCTIONATOR_DAY_0_FALLBACK
-	local rec = (not (self.IsNeutralMarketActive and self:IsNeutralMarketActive())) and GetAuctionatorRawRecord(itemID) or nil
 	local byDay = {}
+	local isNeutral = self.IsNeutralMarketActive and self:IsNeutralMarketActive()
+	local mdb = self.GetMarketDB and self:GetMarketDB() or self.realmDB
+
+	-- 1. Опциональный бэкфилл из Auctionator (только для фракционного АХ)
+	local rec = (not isNeutral) and GetAuctionatorRawRecord(itemID) or nil
 	if type(rec) == "table" and type(rec.h) == "table" then
 		for rawDay, rawHigh in pairs(rec.h) do
 			local dNum = tonumber(rawDay)
@@ -878,6 +945,41 @@ function ns:GetItemPriceHistory(itemID, maxDays)
 					maxPrice = maxP,
 					volume = vol,
 				}
+			end
+		end
+	end
+
+	-- 2. Собственная 21-дневная история TradeFlow (работает без Auctionator и на нейтральном АХ!)
+	local nativeDays = mdb and type(mdb.priceHistory) == "table" and mdb.priceHistory[itemID]
+	if type(nativeDays) == "table" then
+		for rawDay, entry in pairs(nativeDays) do
+			local dNum = tonumber(rawDay)
+			if dNum and type(entry) == "table" then
+				local minP = tonumber(entry[1])
+				local maxP = tonumber(entry[2]) or minP
+				local vol = tonumber(entry[3]) or 0
+				if minP and minP > 0 then
+					if maxP < minP then
+						maxP = minP
+					end
+					local ts = AUCTIONATOR_DAY_0_FALLBACK + dNum * 86400 + 43200
+					local ex = byDay[dNum]
+					if not ex then
+						byDay[dNum] = {
+							day = dNum,
+							ts = ts,
+							label = (date and date("%d.%m", ts)) or tostring(dNum),
+							wday = tonumber(date and date("%w", ts)) or 0,
+							minPrice = minP,
+							maxPrice = maxP,
+							volume = vol,
+						}
+					else
+						if minP < ex.minPrice then ex.minPrice = minP end
+						if maxP > ex.maxPrice then ex.maxPrice = maxP end
+						if vol > (ex.volume or 0) then ex.volume = vol end
+					end
+				end
 			end
 		end
 	end
@@ -1068,12 +1170,108 @@ function ns:GetItemPriceAnalysis(itemID, craftCost)
 	}
 end
 
+local function RecordNativePricePoint(mdb, itemID, minPrice, totalQty, now, recordHistory)
+	if not (mdb and not mdb.isTempNeutral and itemID and itemID > 0 and minPrice and minPrice > 0) then
+		return
+	end
+	local curTs = (now and now > 0) and now or (time and time() or 0)
+	mdb.ahPrices = mdb.ahPrices or {}
+	local slot = mdb.ahPrices[itemID]
+	if type(slot) ~= "table" then
+		slot = {}
+		mdb.ahPrices[itemID] = slot
+	end
+	slot.p = minPrice
+	slot.ts = curTs
+	slot.q = (totalQty and totalQty > 0) and totalQty or nil
+
+	if recordHistory ~= false and curTs > AUCTIONATOR_DAY_0_FALLBACK then
+		mdb.priceHistory = mdb.priceHistory or {}
+		local days = mdb.priceHistory[itemID]
+		if type(days) ~= "table" then
+			days = {}
+			mdb.priceHistory[itemID] = days
+		end
+		local todayNum = math.floor((curTs - AUCTIONATOR_DAY_0_FALLBACK) / 86400)
+		local d = days[todayNum]
+		if type(d) ~= "table" then
+			days[todayNum] = { minPrice, minPrice, totalQty or 0 }
+		else
+			if minPrice < (d[1] or minPrice) then d[1] = minPrice end
+			if minPrice > (d[2] or 0) then d[2] = minPrice end
+			if (totalQty or 0) > (d[3] or 0) then d[3] = totalQty or 0 end
+		end
+	end
+end
+
+-- Массовая запись результатов встроенного скана АХ в выбранную базу (фракционная или нейтральная)
+function ns:RecordScannedPrices(resultsByItem, targetDB, now, isFullScan)
+	local mdb = targetDB or (self.GetLiveAuctionMarketDB and self:GetLiveAuctionMarketDB()) or self.realmDB
+	if not (mdb and type(resultsByItem) == "table") then
+		return 0
+	end
+	local curTs = (now and now > 0) and now or (time and time() or 0)
+	local isTemp = (mdb.isTempNeutral == true)
+	local count = 0
+	for itemID, info in pairs(resultsByItem) do
+		local minP = type(info) == "table" and tonumber(info.price) or tonumber(info)
+		local qty = type(info) == "table" and tonumber(info.qty) or 0
+		if type(itemID) == "number" and itemID > 0 and minP and minP > 0 then
+			count = count + 1
+			local tracked = IsTrackedAhItem(itemID, mdb)
+			if not isTemp then
+				-- В ahPrices пишем всё, а 21-дневную историю держим только для крафта/реагентов/целей (без раздувания БД)
+				RecordNativePricePoint(mdb, itemID, minP, qty, curTs, tracked)
+			end
+			if tracked then
+				mdb.ahStock = mdb.ahStock or {}
+				local prev = mdb.ahStock[itemID]
+				local keepDetailed = prev and not prev.isAggregate and prev.tiers and #prev.tiers >= 1 and (curTs - (prev.ts or 0)) <= 120
+				if not keepDetailed then
+					mdb.ahStock[itemID] = {
+						price = minP,
+						total = qty or 0,
+						isAggregate = true,
+						ts = curTs,
+					}
+				end
+				if not isTemp then
+					RecordPriceTimeSlot(itemID, minP, curTs)
+				end
+			end
+		end
+	end
+	if not isTemp and count > 0 then
+		mdb.lastScanTs = curTs
+		mdb.lastScanCount = count
+		if isFullScan then
+			mdb.lastFullScanTs = curTs
+		end
+	end
+	self:InvalidatePrices()
+	return count
+end
+
+function ns:GetNativePriceStats(targetDB)
+	local mdb = targetDB or (self.GetLiveAuctionMarketDB and self:GetLiveAuctionMarketDB()) or self.realmDB
+	if not mdb then
+		return 0, 0, 0
+	end
+	local total = 0
+	if type(mdb.ahPrices) == "table" then
+		for _ in pairs(mdb.ahPrices) do
+			total = total + 1
+		end
+	end
+	return total, tonumber(mdb.lastScanTs) or 0, tonumber(mdb.lastFullScanTs) or 0
+end
+
 local function RecordAuctionStock(itemID, minPrice, qtyAtMin, totalQty, tiers, isAggregate)
-	local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+	local mdb = ns.GetLiveAuctionMarketDB and ns:GetLiveAuctionMarketDB() or ns.realmDB
 	if not (mdb and itemID and itemID > 0 and minPrice and minPrice > 0) then
 		return
 	end
-	if not IsTrackedAhItem(itemID) then
+	if not IsTrackedAhItem(itemID, mdb) then
 		return
 	end
 	mdb.ahStock = mdb.ahStock or {}
@@ -1097,6 +1295,7 @@ local function RecordAuctionStock(itemID, minPrice, qtyAtMin, totalQty, tiers, i
 		slot.qty = qMin
 	end
 	slot.ts = now
+	RecordNativePricePoint(mdb, itemID, minPrice, tot, now, true)
 	RecordPriceTimeSlot(itemID, minPrice, now)
 	local snipes = ns.GetSnipeTargets and ns:GetSnipeTargets()
 	if snipes and snipes[itemID] and ns.NotifyModules then
@@ -1177,6 +1376,9 @@ for _, ev in ipairs({
 end
 
 local function ProcessBrowseResults(results)
+	if ns.IsAhScanActive and ns:IsAhScanActive() then
+		return
+	end
 	if type(results) ~= "table" or #results == 0 then
 		return
 	end
@@ -1199,7 +1401,7 @@ local function ProcessBrowseResults(results)
 			end
 		end
 	end
-	local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+	local mdb = ns.GetLiveAuctionMarketDB and ns:GetLiveAuctionMarketDB() or ns.realmDB
 	local activeStock = mdb and mdb.ahStock
 	local updatedAny = false
 	for itemID, agg in pairs(byItem) do
@@ -1259,7 +1461,7 @@ priceFrame:SetScript("OnEvent", function(_, event, arg1)
 						if minP and total > 0 then
 							-- Сводный скан Auctionator (ProcessScan) часто отдаёт 1 запись со всем остатком по minPrice
 							local isAgg = (#tiers <= 1)
-							local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+							local mdb = ns.GetLiveAuctionMarketDB and ns:GetLiveAuctionMarketDB() or ns.realmDB
 							local prev = mdb and mdb.ahStock and mdb.ahStock[itemID]
 							local keepDetailed = isAgg and prev and not prev.isAggregate and prev.tiers and #prev.tiers >= 1 and (now - (prev.ts or 0)) <= 120
 							if not keepDetailed then
@@ -1290,7 +1492,7 @@ priceFrame:SetScript("OnEvent", function(_, event, arg1)
 				SchedulePriceInvalidation()
 			end
 		elseif itemID then
-			local mdb = ns.GetMarketDB and ns:GetMarketDB() or ns.realmDB
+			local mdb = ns.GetLiveAuctionMarketDB and ns:GetLiveAuctionMarketDB() or ns.realmDB
 			if mdb and mdb.ahStock and mdb.ahStock[itemID] then
 				mdb.ahStock[itemID] = nil
 				local snipes = ns.GetSnipeTargets and ns:GetSnipeTargets()

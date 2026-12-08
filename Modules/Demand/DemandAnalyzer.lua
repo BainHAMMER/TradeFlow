@@ -407,36 +407,62 @@ function ns:AddDemandWatchItem(itemID, recipeID)
 	return false
 end
 
-function ns:AddManualDemandWatchItem(itemInput, explicitItemID)
-	local itemID = (type(explicitItemID) == "number" and explicitItemID > 0) and explicitItemID
-		or (self.ResolveItemIDFromInput and self:ResolveItemIDFromInput(itemInput))
-	if not itemID or itemID <= 0 or (C_Item and C_Item.DoesItemExistByID and not C_Item.DoesItemExistByID(itemID)) then
-		if self.Print then
-			self:Print(L["DEMAND_ADD_NOT_FOUND"])
+function ns:AddManualDemandWatchItem(itemInput, explicitItemID, onDone)
+	local function CompleteWithID(itemID)
+		if not itemID or itemID <= 0 or (C_Item and C_Item.DoesItemExistByID and not C_Item.DoesItemExistByID(itemID)) then
+			if self.Print then
+				self:Print(L["DEMAND_ADD_NOT_FOUND"])
+			end
+			return false
 		end
-		return false
-	end
-	local _, byItem = self:GetDemandTrackedItems()
-	local name, _, _, link, _, hex = self:GetItemDisplay(itemID)
-	local label = link or ((hex or "|cffffffff") .. (name or ("#" .. itemID)) .. "|r")
-	if byItem[itemID] and byItem[itemID].isManual then
+		local _, byItem = self:GetDemandTrackedItems()
+		local name, _, _, link, _, hex = self:GetItemDisplay(itemID)
+		local label = link or ((hex or "|cffffffff") .. (name or ("#" .. itemID)) .. "|r")
+		if byItem[itemID] and byItem[itemID].isManual then
+			if self.Print then
+				self:Print(string.format(L["DEMAND_ADD_ALREADY"], label))
+			end
+			if onDone then
+				onDone(itemID)
+			end
+			return true
+		end
+		local recipeID = (self.FindBestLearnedProducer and self:FindBestLearnedProducer(itemID))
+			or (self.ItemProducedBy and self.ItemProducedBy[itemID] and self.ItemProducedBy[itemID][1])
+			or nil
+		self:AddDemandWatchItem(itemID, recipeID)
 		if self.Print then
-			self:Print(string.format(L["DEMAND_ADD_ALREADY"], label))
+			self:Print(string.format(L["DEMAND_ADD_DONE"], label))
+		end
+		local pMod = self.modules and self.modules.byId and self.modules.byId["profit"]
+		if pMod and pMod.view and pMod.view:IsVisible() and pMod.OnRefresh then
+			pMod:OnRefresh()
+		end
+		if onDone then
+			onDone(itemID)
 		end
 		return true
 	end
-	local recipeID = (self.FindBestLearnedProducer and self:FindBestLearnedProducer(itemID))
-		or (self.ItemProducedBy and self.ItemProducedBy[itemID] and self.ItemProducedBy[itemID][1])
-		or nil
-	self:AddDemandWatchItem(itemID, recipeID)
-	if self.Print then
-		self:Print(string.format(L["DEMAND_ADD_DONE"], label))
+
+	if type(explicitItemID) == "number" and explicitItemID > 0 then
+		return CompleteWithID(explicitItemID)
 	end
-	local pMod = self.modules and self.modules.byId and self.modules.byId["profit"]
-	if pMod and pMod.view and pMod.view:IsVisible() and pMod.OnRefresh then
-		pMod:OnRefresh()
+	local uncached = {}
+	local syncID = self.ResolveItemIDFromInput and self:ResolveItemIDFromInput(itemInput, uncached)
+	if syncID then
+		return CompleteWithID(syncID)
 	end
-	return true
+	local s = tostring(itemInput or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if s ~= "" and #uncached > 0 and self.ResolveItemIDFromInputAsync then
+		if self.Print and L["ITEM_RESOLVE_SEARCHING"] then
+			self:Print(string.format(L["ITEM_RESOLVE_SEARCHING"], s))
+		end
+		self:ResolveItemIDFromInputAsync(itemInput, function(foundID)
+			CompleteWithID(foundID)
+		end, uncached)
+		return false
+	end
+	return CompleteWithID(nil)
 end
 
 function ns:RemoveDemandWatchItem(itemID)
@@ -916,10 +942,23 @@ function ns:RunDemandScan(silent)
 		end
 		return false
 	end
+	local liveNeutral = (self.IsNeutralAuctionOpen and self.IsNeutralAuctionOpen() == true) or false
+	local viewNeutral = (self.IsNeutralMarketActive and self:IsNeutralMarketActive() == true) or false
+	if liveNeutral ~= viewNeutral then
+		if silent then
+			return false
+		end
+		if self.SetNeutralMarketView then
+			self:SetNeutralMarketView(liveNeutral)
+		end
+	end
 	if self.IsSnipeBatchActive and self:IsSnipeBatchActive() then
 		if not silent and self.Print then
 			self:Print(L["DEMAND_BUSY_SNIPER"])
 		end
+		return false
+	end
+	if self.IsAhScanActive and self:IsAhScanActive() then
 		return false
 	end
 	if not (C_AuctionHouse and C_AuctionHouse.SearchForItemKeys) then
@@ -1015,6 +1054,12 @@ evFrame:SetScript("OnEvent", function(_, event, arg1)
 	end
 end)
 
+function ns:AbortActiveDemandScan()
+	if activeDemandBatch then
+		FinishDemandBatch(true, true)
+	end
+end
+
 function ns:OnNeutralModeChanged()
 	autoFillCache = nil
 	CancelAutoScanTimer()
@@ -1022,6 +1067,9 @@ function ns:OnNeutralModeChanged()
 		FinishDemandBatch(true)
 	elseif self:IsDemandAutoScanEnabled() and self.IsAuctionHouseOpen and self.IsAuctionHouseOpen() and not IsNeutralBlocked() then
 		ScheduleInitialDemandScanOnAhOpen()
+	end
+	if self.RefreshAhScanBar then
+		self:RefreshAhScanBar()
 	end
 	BumpDemandRev()
 end

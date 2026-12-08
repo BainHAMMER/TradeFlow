@@ -1,5 +1,38 @@
 # Changelog / Список изменений
 
+## v1.3.0
+### RU
+- **Встроенный сканер цен АХ и собственная 21-дневная база (полная работа без Auctionator):**
+  - Над окном аукциона появилась компактная плашка `TradeFlow` с индикатором активного рынка (`АХ 5%` / `Нейтр 15%`), размером и свежестью базы и двумя режимами скана:
+    - **«Скан крафта»** (`SearchForItemKeys`, без 15-мин КД): **ЛКМ** — все крафтовые предметы и реагенты (~2 600 шт., ~12–15 сек), **ПКМ** — быстро только профессии текущего персонажа и альтов (~3–5 сек), повторный клик **«Стоп»** сохраняет пройденные чанки.
+    - **«Полный АХ»** (`ReplicateItems`, раз в 15 мин): забирает все лоты аукциона пачками без фриза UI с отображением таймера перезарядки.
+  - TradeFlow теперь ведёт собственную базу цен и 21-дневную дневную историю **раздельно** для фракционного и нейтрального АХ — расчёт прибыли, калькулятор прокачки и «График цен» работают автономно даже без Auctionator (а при его наличии мягко подстраховываются более свежими данными).
+- **Межальтовая очередь подкрафтов:**
+  - При включённых **«Учитывать альтов»** и **«Добавлять промежуточные реагенты»** недостающие передаваемые полуфабрикаты, которые текущий персонаж не умеет крафтить, но умеет альт (например, «Серебряный жезл» у кузнеца для «Рунического серебряного жезла» варлока), автоматически добавляются в очередь альта с пометкой `[для Персонаж]` (включая подкрафты самого альта вроде выплавки слитков).
+  - В Списке покупок заказчика такие позиции помечаются `| Очередь: N [Альт]` и не уходят в закупку на АХ/Снайпер, а при изменении, очистке или выполнении очереди автоматически подчищаются у альта.
+- **Переключатель базы `АХ 5% / Нейтр 15%` в шапке окна:**
+  - При включённой опции «Отдельная база нейтрального АХ» в шапке окна отображается кнопка-переключатель с количеством сохранённых предметов нейтрального АХ в тултипе — позволяет в 1 клик просматривать любую из баз из любого города, при этом живые сканы всегда пишутся строго в базу физически открытого аукциона.
+- **Улучшения поиска и Калькулятора прокачки:**
+  - **Поиск предметов по тексту в «Спросе» и «Снайпере»:** расширен на все пулы TradeFlow (включая сумки/банки альтов, `liveRecipes` и базу Auctionator) и дополнен плавным асинхронным догрузом холодного кэша клиента — предметы вроде «Масляный черноротик» теперь находятся сразу, без предварительного поиска на АХ.
+  - **Калькулятор прокачки («Самообеспечение»):** штраф за покупные реагенты переведён с плоского штрафа за количество штук на пропорциональный стоимости в золоте — дешёвые реагенты вроде ткани больше не проигрывают дорогим слиткам вроде «Арканитового слитка».
+
+### EN
+- **Built-in AH Price Scanner & Native 21-Day Price History (works without Auctionator):**
+  - Added a compact `TradeFlow` bar above the Auction House frame showing the active market (`AH 5%` / `Neut 15%`), native DB size/freshness, and two scan modes:
+    - **Scan Craft** (`SearchForItemKeys`, no 15-min cooldown): **Left-click** scans all craftable items & reagents (~2,600, ~12–15s); **Right-click** quickly scans only your & alts' professions (~3–5s); click **Stop** anytime to save partial progress.
+    - **Full AH** (`ReplicateItems`, 15-min cooldown): captures all AH listings in frame-budgeted slices without UI stutter and shows cooldown remaining.
+  - TradeFlow now stores its own price database and 21-day daily price history **separately** for Faction and Neutral AH — profit calculations, leveling planner, and the Price Chart work standalone without Auctionator (while seamlessly using Auctionator/TSM if installed and fresher).
+- **Cross-Alt Subcraft Queue Delegation:**
+  - When both **Include alts** and **Auto-queue intermediate subcrafts** are enabled, missing tradable intermediate reagents that the current character cannot craft but an alt knows (e.g. Silver Rod on a Blacksmith for a Warlock's Runed Silver Rod) are automatically queued on that alt with a `[for Character]` badge (including the alt's own subcrafts such as smelting bars).
+  - Delegated items show `| Queued: N [Alt]` in the requester's Shopping List and are excluded from AH/Sniper buyouts, automatically cleaning up on the alt when the requester's queue changes, clears, or completes.
+- **Header `AH 5% / Neut 15%` Market Switcher:**
+  - When **Separate Neutral AH database** is enabled, a compact toggle button appears in the header showing active market and saved Neutral AH item count in its tooltip — letting you inspect either database from any city while live AH scans always write strictly to the physically open Auction House's database.
+- **Item Search & Self-Found Planner Fixes:**
+  - **Cold-cache text item lookup (Demand & Sniper):** expanded local cache lookup across all TradeFlow pools (including alts' bags/banks, `liveRecipes`, and Auctionator DB) with paced asynchronous `RequestLoadItemDataByID` loading so uncached items resolve by name without searching them on the AH first.
+  - **Self-Found Leveling Mode:** replaced the flat quantity-based AH fallback penalty with a gold-cost-proportional penalty so cheap multi-unit reagents (e.g. Mageweave Cloth) beat expensive single-unit reagents (e.g. Arcanite Bar) while keeping 100% self-gatherable recipes strictly preferred.
+
+---
+
 ## v1.2.0
 ### RU
 - **Анализатор спроса (отключаемый модуль «Спрос»):**
