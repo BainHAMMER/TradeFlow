@@ -33,6 +33,25 @@ local GATHER_ITEM_TO_PROF = {
 	[21071] = 356, [13888] = 356, [13893] = 356, [13889] = 356,
 }
 
+-- Редкий дроп из собирательных профессий (шкуры ~5-10%, редкие жилы, самоцветы, элементали, Чёрный лотос):
+-- если уже лежат в сумках/банке — используются в приоритете, но дофармливать их сверх запаса штраф значительно выше обычных материалов
+local RARE_GATHER_ITEMS = {
+	-- Редкие руды, самоцветы и элементали из жил (Горное дело)
+	[2775] = true, [2776] = true, [7911] = true, [11370] = true,
+	[774] = true, [818] = true, [1210] = true, [1206] = true, [1705] = true,
+	[1529] = true, [3864] = true, [7909] = true, [7910] = true, [12799] = true,
+	[12361] = true, [12364] = true, [12800] = true, [12363] = true,
+	[7067] = true, [7068] = true, [7075] = true, [7077] = true,
+	-- Редкая трава (Травничество)
+	[13468] = true,
+	-- Шкуры и особая чешуя/кожа (Снятие шкур)
+	[783] = true, [4232] = true, [4235] = true, [8169] = true, [8171] = true,
+	[6470] = true, [6471] = true, [7286] = true, [7287] = true, [7392] = true,
+	[8154] = true, [15408] = true, [8167] = true, [8368] = true, [7428] = true,
+	[15419] = true, [15423] = true, [15422] = true, [15417] = true, [17012] = true,
+	[15416] = true, [15415] = true, [15412] = true, [15414] = true, [8165] = true, [12607] = true,
+}
+
 -------------------------------------------------------------------------------
 -- Калькулятор шанса скиллапа (SkillUp) и построение оптимального маршрута прокачки
 -------------------------------------------------------------------------------
@@ -433,6 +452,58 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 		gatherCache[itemID] = false
 		return false
 	end
+	local rareGatherCache = {}
+	local function IsRareGatherItem(itemID, visited)
+		if not itemID or itemID <= 0 then
+			return false
+		end
+		if visited and visited[itemID] then
+			return false
+		end
+		if rareGatherCache[itemID] ~= nil then
+			return rareGatherCache[itemID]
+		end
+		if RARE_GATHER_ITEMS[itemID] then
+			rareGatherCache[itemID] = true
+			return true
+		end
+		local producers = self.ItemProducedBy and self.ItemProducedBy[itemID]
+		if producers and #producers > 0 then
+			visited = visited or {}
+			visited[itemID] = true
+			local foundSelfProd = false
+			local allRare = true
+			for _, pid in ipairs(producers) do
+				local prec = self:GetRecipeRecord(pid)
+				if prec and prec.skillLine and self.playerProfessions and self.playerProfessions[prec.skillLine] then
+					local pLearned = self:IsRecipeLearned(pid)
+					local _, _, pTrainer = self:GetRecipeRequiredSkill(pid)
+					local pBasic = self.BasicRecipes and self.BasicRecipes[pid]
+					if pLearned or pTrainer or pBasic then
+						foundSelfProd = true
+						local hasRareRg = false
+						for _, rg in ipairs(prec.reagents or {}) do
+							if IsRareGatherItem(rg.itemID, visited) then
+								hasRareRg = true
+								break
+							end
+						end
+						if not hasRareRg then
+							allRare = false
+							break
+						end
+					end
+				end
+			end
+			visited[itemID] = nil
+			if foundSelfProd and allRare then
+				rareGatherCache[itemID] = true
+				return true
+			end
+		end
+		rareGatherCache[itemID] = false
+		return false
+	end
 
 	local pricedCandidates = {}
 	for _, c in ipairs(candidates) do
@@ -491,16 +562,21 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 				local baseAvail = math.max(0, GetBaseHave(b.itemID) - (state.used[b.itemID] or 0))
 				local fromBase = math.min(baseAvail, rem)
 				if isSelfMode then
-					-- В режиме «Самообеспечение» реагенты на руках бесплатны (макс. приоритет),
-					-- добываемые своей профой имеют малый вес труда, а недобываемые штрафуются
-					-- пропорционально их стоимости в золоте (а не числу штук, чтобы 2 дешёвые ткани
-					-- не проигрывали 1 дорогому Арканитовому слитку)
+					-- В режиме «Самообеспечение» реагенты на руках имеют минимальный вес бережливости
+					-- (только в скоринге, в золоте = 0), чтобы 3 кожи всегда были приоритетнее 6 кожи;
+					-- обычная добыча = 5000, редкий дроп (шкуры/самоцветы/редкие жилы) = 45000,
+					-- а недобываемые штрафуются пропорционально стоимости в золоте.
+					if fromBase > 0 and not (self.IsVendorItem and self:IsVendorItem(b.itemID)) then
+						local bagWeight = math.max(100, math.min(500, math.floor((unitPrice or 100) * 0.1)))
+						cost = cost + fromBase * bagWeight
+					end
 					local toBuy = rem - fromBase
 					if toBuy > 0 then
 						if self.IsVendorItem and self:IsVendorItem(b.itemID) then
 							cost = cost + toBuy * unitPrice
 						elseif IsSelfGatherable(b.itemID) then
-							cost = cost + toBuy * 5000
+							local gatherWeight = IsRareGatherItem(b.itemID) and 45000 or 5000
+							cost = cost + toBuy * gatherWeight
 						else
 							hasNonSelf = true
 							local effUnit = (unitPrice and unitPrice > 0) and unitPrice or 10000
@@ -562,11 +638,12 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 			local hi = math.min(goalSkill - 1, c.th[4] - 1)
 			for sk = lo, hi do
 				local chance, color = ns.CalculateSkillUpChance(sk, c.th)
-				if chance > 0.05 then
-					local bucket = targetMap[sk]
+				if chance > 0 then
+					local destMap = (chance > 0.05) and targetMap or fallbackAtSkill
+					local bucket = destMap[sk]
 					if not bucket then
 						bucket = {}
-						targetMap[sk] = bucket
+						destMap[sk] = bucket
 					end
 					bucket[#bucket + 1] = {
 						cand = c,
@@ -623,7 +700,10 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 
 		local transitions = {}
 		local starters = {}
+		local learnHurdleBase = isSelfMode and 500 or 1000
 		for _, state in ipairs(beams) do
+			local stateStarters = {}
+			local bestFreeScore = nil
 			for _, entry in ipairs(bucket) do
 				local c = entry.cand
 				local chance = entry.chance
@@ -632,8 +712,8 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 				local returnForPoint = isSelfMode and 0 or ((c.unitReturn or 0) * craftsPerPoint)
 				local netTotal = buyCostForPoint - returnForPoint
 				local rngPenalty = 0
-				if priority ~= "profit" then
-					rngPenalty = (chance < 0.999) and ((craftsPerPoint - 1) * 20000 + 5000) or 0
+				if priority ~= "profit" and chance < 0.999 then
+					rngPenalty = (craftsPerPoint - 1) * 20000
 				end
 				local stepScore
 				if netTotal <= 0 then
@@ -643,9 +723,10 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 				end
 				local needsLearn = (not c.learned and not state.learned[c.recipeID])
 				local learnFee = (needsLearn and c.trainerFee > 0) and c.trainerFee or 0
-				stepScore = stepScore + (ahPenalty or 0) + learnFee
+				local learnHurdle = needsLearn and learnHurdleBase or 0
+				stepScore = stepScore + (ahPenalty or 0) + learnFee + learnHurdle
 				if c.recipeID == state.prevID then
-					stepScore = stepScore - math.max(20, math.abs(stepScore) * 0.01)
+					stepScore = stepScore - math.max(1, math.abs(stepScore) * 0.02)
 				end
 				local totalScore = state.score + stepScore
 				local tr = {
@@ -659,13 +740,40 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 					craftsPerPoint = craftsPerPoint,
 				}
 				transitions[#transitions + 1] = tr
-				if learnFee > 0 then
+				if not needsLearn then
+					if bestFreeScore == nil or totalScore < bestFreeScore then
+						bestFreeScore = totalScore
+					end
+				end
+				if needsLearn then
 					local capEnd = (priority ~= "profit" and c.th[2] and s < c.th[2]) and c.th[2] or c.th[4]
 					local horizon = math.max(1, math.min(10, capEnd - s, goalSkill - s))
 					local hBuy, hPen = EvalStateBuyCost(state, c, craftsPerPoint * horizon)
 					local avgNet = (hBuy / horizon) - returnForPoint
 					local avgStepScore = ((avgNet <= 0) and (avgNet / craftsPerPoint) or avgNet) + rngPenalty + ((hPen or 0) / horizon)
-					tr.starterScore = state.score + avgStepScore + (learnFee / horizon)
+					tr.starterScore = state.score + avgStepScore + ((learnFee + learnHurdleBase) / horizon)
+					stateStarters[#stateStarters + 1] = tr
+				end
+			end
+			for _, tr in ipairs(stateStarters) do
+				local canFromBags = false
+				if isSelfMode then
+					local hasNonVendor = false
+					local allInBags = true
+					for _, b in ipairs(tr.cand.reagents or {}) do
+						if not (self.IsVendorItem and self:IsVendorItem(b.itemID)) then
+							hasNonVendor = true
+							local avail = ((state.produced and state.produced[b.itemID]) or 0)
+								+ math.max(0, GetBaseHave(b.itemID) - (state.used[b.itemID] or 0))
+							if avail < b.quantity * tr.craftsPerPoint then
+								allInBags = false
+								break
+							end
+						end
+					end
+					canFromBags = hasNonVendor and allInBags
+				end
+				if bestFreeScore == nil or tr.starterScore < bestFreeScore or canFromBags then
 					starters[#starters + 1] = tr
 				end
 			end
@@ -887,7 +995,7 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 				return nil
 			end
 			local ch, col = ns.CalculateSkillUpChance(sk, step.th)
-			if ch <= 0.05 then
+			if ch <= 0 then
 				return nil
 			end
 			if not firstColor then
@@ -909,8 +1017,7 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 			if a.kind == "craft" and b.kind == "craft"
 				and b.outputItemID and StepConsumesItem(a, b.outputItemID)
 				and not StepConsumesItem(b, a.outputItemID)
-				and not a.needsLearn
-				and not b.needsLearn
+				and (not b.needsLearn or a.needsLearn)
 				and a.fromSkill >= (b.reqSkill or 1)
 			then
 				local evB = EvalStepRange(b, a.fromSkill, b.points)
@@ -929,6 +1036,71 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 					steps[i], steps[i + 1] = b, a
 					changed = true
 				end
+			end
+		end
+		-- Сворачиваем независимый пинг-понг A -> B -> A в (A+A, B) или (B, A+A), если число крафтов не растёт
+		local idx = 1
+		while idx <= #steps - 2 do
+			local a1, b, a2 = steps[idx], steps[idx + 1], steps[idx + 2]
+			if a1.kind == "craft" and b.kind == "craft" and a2.kind == "craft"
+				and a1.recipeID == a2.recipeID and b.recipeID ~= a1.recipeID
+				and not a2.needsLearn
+				and a1.toSkill == b.fromSkill and b.toSkill == a2.fromSkill
+			then
+				local origExp = (a1.expectedCrafts or 0) + (b.expectedCrafts or 0) + (a2.expectedCrafts or 0)
+				local totA = (a1.points or 0) + (a2.points or 0)
+				local opt1Exp, opt1A, opt1B = nil, nil, nil
+				if not StepConsumesItem(a1, b.outputItemID) then
+					local evA = EvalStepRange(a1, a1.fromSkill, totA)
+					local evB = evA and EvalStepRange(b, a1.fromSkill + totA, b.points) or nil
+					if evB then
+						opt1Exp, opt1A, opt1B = evA.expectedCrafts + evB.expectedCrafts, evA, evB
+					end
+				end
+				local opt2Exp, opt2A, opt2B = nil, nil, nil
+				if not StepConsumesItem(b, a1.outputItemID) and (not b.needsLearn or a1.needsLearn) and a1.fromSkill >= (b.reqSkill or 1) then
+					local evB = EvalStepRange(b, a1.fromSkill, b.points)
+					local evA = evB and EvalStepRange(a1, a1.fromSkill + b.points, totA) or nil
+					if evA then
+						opt2Exp, opt2A, opt2B = evA.expectedCrafts + evB.expectedCrafts, evA, evB
+					end
+				end
+				local pick = nil
+				local bestExp, bestA, bestB = nil, nil, nil
+				if opt1Exp and (not opt2Exp or opt1Exp <= opt2Exp) then
+					pick, bestExp, bestA, bestB = 1, opt1Exp, opt1A, opt1B
+				elseif opt2Exp then
+					pick, bestExp, bestA, bestB = 2, opt2Exp, opt2A, opt2B
+				end
+				if pick and bestExp <= origExp + 0.5 then
+					a1.points = totA
+					a1.expectedCrafts = bestA.expectedCrafts
+					a1.chanceSum = bestA.chanceSum
+					a1.colorKey = bestA.colorKey
+					b.expectedCrafts = bestB.expectedCrafts
+					b.chanceSum = bestB.chanceSum
+					b.colorKey = bestB.colorKey
+					if pick == 1 then
+						a1.toSkill = a1.fromSkill + totA
+						b.fromSkill = a1.toSkill
+						b.toSkill = b.fromSkill + b.points
+						steps[idx] = a1
+						steps[idx + 1] = b
+					else
+						b.fromSkill = a1.fromSkill
+						b.toSkill = b.fromSkill + b.points
+						a1.fromSkill = b.toSkill
+						a1.toSkill = a1.fromSkill + totA
+						steps[idx] = b
+						steps[idx + 1] = a1
+					end
+					table.remove(steps, idx + 2)
+					changed = true
+				else
+					idx = idx + 1
+				end
+			else
+				idx = idx + 1
 			end
 		end
 		local merged = {}
