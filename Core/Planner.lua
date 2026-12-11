@@ -480,17 +480,23 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 					local _, _, pTrainer = self:GetRecipeRequiredSkill(pid)
 					local pBasic = self.BasicRecipes and self.BasicRecipes[pid]
 					if pLearned or pTrainer or pBasic then
-						foundSelfProd = true
+						local allSelfRg = true
 						local hasRareRg = false
 						for _, rg in ipairs(prec.reagents or {}) do
-							if IsRareGatherItem(rg.itemID, visited) then
-								hasRareRg = true
+							if not IsSelfGatherable(rg.itemID) then
+								allSelfRg = false
 								break
 							end
+							if IsRareGatherItem(rg.itemID, visited) then
+								hasRareRg = true
+							end
 						end
-						if not hasRareRg then
-							allRare = false
-							break
+						if allSelfRg then
+							foundSelfProd = true
+							if not hasRareRg then
+								allRare = false
+								break
+							end
 						end
 					end
 				end
@@ -630,16 +636,23 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 	end
 
 	local recipesAtSkill = {}
+	local lowChanceAtSkill = {}
 	local fallbackAtSkill = {}
 	for _, c in ipairs(candidates) do
 		if c.th and c.th[4] then
-			local targetMap = c.isFallback and fallbackAtSkill or recipesAtSkill
 			local lo = math.max(startSkill, c.reqSkill or 1)
 			local hi = math.min(goalSkill - 1, c.th[4] - 1)
 			for sk = lo, hi do
 				local chance, color = ns.CalculateSkillUpChance(sk, c.th)
 				if chance > 0 then
-					local destMap = (chance > 0.05) and targetMap or fallbackAtSkill
+					local destMap
+					if c.isFallback then
+						destMap = fallbackAtSkill
+					elseif chance > 0.05 then
+						destMap = recipesAtSkill
+					else
+						destMap = lowChanceAtSkill
+					end
 					local bucket = destMap[sk]
 					if not bucket then
 						bucket = {}
@@ -690,6 +703,9 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 		end
 
 		local bucket = recipesAtSkill[s]
+		if (not bucket or #bucket == 0) and lowChanceAtSkill[s] then
+			bucket = lowChanceAtSkill[s]
+		end
 		if (not bucket or #bucket == 0) and fallbackAtSkill[s] then
 			bucket = fallbackAtSkill[s]
 		end
@@ -756,8 +772,9 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 				end
 			end
 			for _, tr in ipairs(stateStarters) do
-				local canFromBags = false
-				if isSelfMode then
+				if bestFreeScore == nil or tr.starterScore < bestFreeScore then
+					starters[#starters + 1] = tr
+				elseif isSelfMode then
 					local hasNonVendor = false
 					local allInBags = true
 					for _, b in ipairs(tr.cand.reagents or {}) do
@@ -771,10 +788,9 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 							end
 						end
 					end
-					canFromBags = hasNonVendor and allInBags
-				end
-				if bestFreeScore == nil or tr.starterScore < bestFreeScore or canFromBags then
-					starters[#starters + 1] = tr
+					if hasNonVendor and allInBags then
+						starters[#starters + 1] = tr
+					end
 				end
 			end
 		end
@@ -1072,7 +1088,11 @@ function ns:BuildLevelingRoute(skillLine, currentSkill, targetSkill)
 				elseif opt2Exp then
 					pick, bestExp, bestA, bestB = 2, opt2Exp, opt2A, opt2B
 				end
-				if pick and bestExp <= origExp + 0.5 then
+				local aCost = a1.unitCraftCost or 0
+				local bCost = b.unitCraftCost or 0
+				local origWeighted = ((a1.expectedCrafts or 0) + (a2.expectedCrafts or 0)) * aCost + (b.expectedCrafts or 0) * bCost
+				local newWeighted = pick and (bestA.expectedCrafts * aCost + bestB.expectedCrafts * bCost) or nil
+				if pick and bestExp <= origExp + 0.5 and newWeighted <= origWeighted + math.max(100, (aCost + bCost) * 0.05) then
 					a1.points = totA
 					a1.expectedCrafts = bestA.expectedCrafts
 					a1.chanceSum = bestA.chanceSum
