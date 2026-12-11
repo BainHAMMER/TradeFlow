@@ -1,5 +1,22 @@
 # Changelog / Список изменений
 
+## v1.3.1
+### RU
+- **Улучшение маршрутов Калькулятора прокачки по всем профессиям (1-300):**
+  - **Редкий сбор в режиме «Самообеспечение»:** редкие дропы из собирательных профессий (шкуры, редкая чешуя/кожа, серебряная/золотая/истинно-серебряная/тёмно-железная руда, самоцветы и элементали из жил, Чёрный лотос и их производные вроде обработанных шкур) теперь имеют повышенный вес при дофарме, но всё уже собранное в сумках/банке по-прежнему используется в первую очередь. Калькулятор больше не отправляет фармить десятки редких шкур или редких жил поверх имеющегося запаса.
+  - **Бережливый расход сумок и умный выбор рецептов тренера:** реагенты из сумок/банка в «Самообеспечении» получили малый внутренний вес бережливости (в отображаемом золоте всё так же `0`), чтобы рецепты на 3 кожи всегда были приоритетнее рецептов на 6 кожи; исправлен отрицательный бонус непрерывности и отфильтрованы невыгодные одноразовые рецепты тренера.
+  - **Плавный штраф на жёлтые/зелёные рецепты:** убран резкий скачок штрафа при падении шанса ниже 100%, из-за которого в Инженерии и Кузнечном деле предлагалось учить рецепты ради ровно 1 очка навыка.
+  - **Проход «последних очков» (<= 5%):** рецепты тренера/вендора с шансом `0 < chance <= 5%` выделены в отдельный резервный эшелон (`lowChanceAtSkill`) — устранены обрывы маршрута на `299/300` в Портняжном деле и Инженерии и на `124` в Плавке без конфликта с дроп-свитками.
+  - **Чистый порядок шагов:** улучшено переупорядочивание полуфабрикатов (без нарушения «До тренера в очередь») и добавлено сворачивание независимого пинг-понга `A -> B -> A` с контролем себестоимости.
+
+### EN
+- **Leveling Planner Route Quality Overhaul (all professions 1-300):**
+  - **Rare gather weights in Self-Found mode:** Rare gathering drops (Hides, rare beast scales/skins, Silver/Gold/Truesilver/Dark Iron ore, vein gems & elementals, Black Lotus, and their derived intermediates such as Cured Hides) now carry a higher farming weight while items already in your bags/bank remain top priority — so gathered hides are used up immediately without ever asking to farm extra hides or rare veins.
+  - **Bag conservation & smarter trainer picks:** Added a small internal conservation weight for owned non-vendor mats in Self-Found scoring (displayed gold stays `0`) so 3-leather crafts always beat 6-leather crafts; fixed the negative continuity bonus and filtered out strictly dominated 1-point trainer detours.
+  - **Smooth yellow/green RNG penalty:** Removed the discontinuous `+5000` cliff right below 100% chance that caused 1-point trainer learns right at the yellow threshold in Engineering and Blacksmithing.
+  - **Low-chance green fallback (`<= 5%`):** Real trainer/vendor/learned recipes with `0 < chance <= 5%` now occupy a dedicated fallback tier (`lowChanceAtSkill`), fixing `299 -> 300` dead ends in Tailoring & Engineering and `124 -> 125` in Smelting without mixing with unpriced drop scrolls.
+  - **Cleaner step ordering:** Improved producer-before-consumer reordering while preserving **Queue to trainer**, and added cost-guarded collapse for independent `A -> B -> A` ping-pong steps.
+
 ## v1.3.0
 ### RU
 - **Встроенный сканер цен АХ и собственная 21-дневная база (полная работа без Auctionator):**
