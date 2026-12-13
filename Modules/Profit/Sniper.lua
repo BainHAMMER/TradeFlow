@@ -1775,6 +1775,10 @@ local function CancelSnipeBatch(silent)
 	if not activeSnipeBatch then
 		return
 	end
+	if activeSnipeBatch.warmupJob and activeSnipeBatch.warmupJob.Cancel then
+		activeSnipeBatch.warmupJob:Cancel()
+		activeSnipeBatch.warmupJob = nil
+	end
 	activeSnipeBatch = nil
 	if not silent then
 		ns:RefreshSnipeUI()
@@ -1803,6 +1807,24 @@ SendNextSnipeBatchChunk = function()
 		CancelSnipeBatch(false)
 		return
 	end
+	if batch.warmupJob then
+		return
+	end
+	if ns.IsItemInfoCached and ns.WarmItemDataBatch and batch.warmedIdx ~= batch.index then
+		local tok = batch.token
+		local targetIdx = batch.index
+		local job = ns:WarmItemDataBatch(chunk, nil, function()
+			if activeSnipeBatch == batch and batch.token == tok and batch.index == targetIdx then
+				batch.warmupJob = nil
+				batch.warmedIdx = targetIdx
+				SendNextSnipeBatchChunk()
+			end
+		end)
+		if job and activeSnipeBatch == batch and batch.index == targetIdx then
+			batch.warmupJob = job
+		end
+		return
+	end
 	if C_AuctionHouse.IsThrottledMessageSystemReady and not C_AuctionHouse.IsThrottledMessageSystemReady() then
 		batch.throttleRetries = (batch.throttleRetries or 0) + 1
 		if batch.throttleRetries > 12 then
@@ -1826,12 +1848,23 @@ SendNextSnipeBatchChunk = function()
 	local keys = {}
 	local chunkSet = {}
 	for _, itemID in ipairs(chunk) do
-		chunkSet[itemID] = true
-		if C_AuctionHouse.MakeItemKey then
-			keys[#keys + 1] = C_AuctionHouse.MakeItemKey(itemID)
-		else
-			keys[#keys + 1] = { itemID = itemID }
+		if not (C_Item and C_Item.IsItemDataCachedByID) or (ns.IsItemInfoCached and ns:IsItemInfoCached(itemID)) then
+			chunkSet[itemID] = true
+			if C_AuctionHouse.MakeItemKey then
+				keys[#keys + 1] = C_AuctionHouse.MakeItemKey(itemID)
+			else
+				keys[#keys + 1] = { itemID = itemID }
+			end
 		end
+	end
+	if #keys == 0 then
+		batch.index = batch.index + 1
+		if batch.index <= #batch.chunks then
+			SendNextSnipeBatchChunk()
+		else
+			CancelSnipeBatch(false)
+		end
+		return
 	end
 	batch.chunkSet = chunkSet
 	batch.seen = {}

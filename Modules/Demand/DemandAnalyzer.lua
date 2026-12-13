@@ -768,6 +768,10 @@ end
 local function FinishDemandBatch(aborted, noReschedule)
 	local b = activeDemandBatch
 	activeDemandBatch = nil
+	if b and b.warmupJob and b.warmupJob.Cancel then
+		b.warmupJob:Cancel()
+		b.warmupJob = nil
+	end
 	if b and b.timeoutTimer and b.timeoutTimer.Cancel then
 		b.timeoutTimer:Cancel()
 	end
@@ -844,6 +848,24 @@ SendNextDemandChunk = function()
 		return
 	end
 	b.awaitingResults = false
+	if b.warmupJob then
+		return
+	end
+	if ns.IsItemInfoCached and ns.WarmItemDataBatch and b.warmedChunkIdx ~= (b.chunkIdx + 1) then
+		local tok = b.token
+		local targetIdx = b.chunkIdx + 1
+		local job = ns:WarmItemDataBatch(nextChunk, nil, function()
+			if activeDemandBatch == b and b.token == tok and (b.chunkIdx + 1) == targetIdx then
+				b.warmupJob = nil
+				b.warmedChunkIdx = targetIdx
+				SendNextDemandChunk()
+			end
+		end)
+		if job and activeDemandBatch == b and (b.chunkIdx + 1) == targetIdx then
+			b.warmupJob = job
+		end
+		return
+	end
 	if not IsBrowseChannelReady() then
 		ScheduleThrottleRetry(b, SendNextDemandChunk)
 		return
@@ -853,12 +875,20 @@ SendNextDemandChunk = function()
 	local keys = {}
 	local chunkSet = {}
 	for _, id in ipairs(nextChunk) do
-		chunkSet[id] = true
-		if C_AuctionHouse.MakeItemKey then
-			keys[#keys + 1] = C_AuctionHouse.MakeItemKey(id)
-		else
-			keys[#keys + 1] = { itemID = id }
+		if not (C_Item and C_Item.IsItemDataCachedByID) or (ns.IsItemInfoCached and ns:IsItemInfoCached(id)) then
+			chunkSet[id] = true
+			if C_AuctionHouse.MakeItemKey then
+				keys[#keys + 1] = C_AuctionHouse.MakeItemKey(id)
+			else
+				keys[#keys + 1] = { itemID = id }
+			end
+		elseif b.expected then
+			b.expected[id] = nil
 		end
+	end
+	if #keys == 0 then
+		SendNextDemandChunk()
+		return
 	end
 	b.chunkSet = chunkSet
 	b.gotInitialUpdate = false

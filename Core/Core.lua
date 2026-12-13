@@ -784,6 +784,157 @@ end
 local pendingItemRefresh = false
 local requestedItemLoads = {}
 local failedItemLoads = {}
+local WARMUP_BATCH_SIZE = 40
+local WARMUP_SLICE_TIMEOUT = 0.75
+local activeWarmupJobs = {}
+
+function ns:IsItemLoadFailed(itemID)
+	return (itemID and failedItemLoads[itemID] == true) or false
+end
+
+function ns:IsItemInfoCached(itemID)
+	if type(itemID) ~= "number" or itemID <= 0 or failedItemLoads[itemID] then
+		return false
+	end
+	if C_Item and C_Item.IsItemDataCachedByID and not C_Item.IsItemDataCachedByID(itemID) then
+		return false
+	end
+	if C_Item and C_Item.GetItemInfo then
+		local ok, name = pcall(C_Item.GetItemInfo, itemID)
+		return ok and name ~= nil
+	end
+	return true
+end
+
+local StartNextWarmupSlice
+
+local function NotifyItemWarmupLoaded(itemID)
+	local id = tonumber(itemID)
+	if not id then
+		return
+	end
+	for job in pairs(activeWarmupJobs) do
+		if not job.cancelled and job.pending[id] then
+			job.pending[id] = nil
+			job.pendingCount = job.pendingCount - 1
+			job.done = job.done + 1
+			if job.pendingCount <= 0 and not job.advancing then
+				job.advancing = true
+				job.sliceGen = (job.sliceGen or 0) + 1
+				if C_Timer and C_Timer.After then
+					C_Timer.After(0.01, function()
+						StartNextWarmupSlice(job)
+					end)
+				else
+					StartNextWarmupSlice(job)
+				end
+			end
+		end
+	end
+end
+
+StartNextWarmupSlice = function(job)
+	if not job or job.cancelled then
+		return
+	end
+	job.advancing = false
+	while job.nextIdx <= job.total do
+		local toRequest = {}
+		job.pending = {}
+		job.pendingCount = 0
+		while job.nextIdx <= job.total and #toRequest < WARMUP_BATCH_SIZE do
+			local id = job.list[job.nextIdx]
+			job.nextIdx = job.nextIdx + 1
+			if failedItemLoads[id] or ns:IsItemInfoCached(id) then
+				job.done = job.done + 1
+			else
+				toRequest[#toRequest + 1] = id
+				job.pending[id] = true
+			end
+		end
+		job.pendingCount = #toRequest
+		if job.onProgress then
+			job.onProgress(job.done, job.total)
+		end
+		if job.pendingCount > 0 then
+			job.sliceGen = (job.sliceGen or 0) + 1
+			local gen = job.sliceGen
+			for _, id in ipairs(toRequest) do
+				requestedItemLoads[id] = true
+				pcall(C_Item.RequestLoadItemDataByID, id)
+			end
+			if job.pendingCount > 0 and not job.advancing and C_Timer and C_Timer.After then
+				C_Timer.After(WARMUP_SLICE_TIMEOUT, function()
+					if not job.cancelled and job.sliceGen == gen and job.pendingCount > 0 then
+						job.done = job.done + job.pendingCount
+						job.pending = {}
+						job.pendingCount = 0
+						StartNextWarmupSlice(job)
+					end
+				end)
+			end
+			return
+		end
+	end
+	activeWarmupJobs[job] = nil
+	if not job.cancelled and job.onDone then
+		job.onDone()
+	end
+end
+
+-- Дозированный прогрев клиентского кэша предметов (по 40 ID) перед GetItemInfo / MakeItemKey
+function ns:WarmItemDataBatch(idList, onProgress, onDone)
+	if type(idList) ~= "table" or #idList == 0 or not (C_Item and C_Item.RequestLoadItemDataByID and C_Timer and C_Timer.After) then
+		if onDone then
+			onDone()
+		end
+		return nil
+	end
+	local uncached = {}
+	local seen = {}
+	for _, id in ipairs(idList) do
+		if type(id) == "number" and id > 0 and not seen[id] and not failedItemLoads[id] then
+			seen[id] = true
+			if C_Item.DoesItemExistByID and not C_Item.DoesItemExistByID(id) then
+				failedItemLoads[id] = true
+			elseif not self:IsItemInfoCached(id) then
+				uncached[#uncached + 1] = id
+			end
+		end
+	end
+	if #uncached == 0 then
+		if onDone then
+			onDone()
+		end
+		return nil
+	end
+	local job = {
+		list = uncached,
+		total = #uncached,
+		nextIdx = 1,
+		done = 0,
+		pending = {},
+		pendingCount = 0,
+		sliceGen = 0,
+		advancing = false,
+		cancelled = false,
+		onProgress = onProgress,
+		onDone = onDone,
+	}
+	function job:Cancel()
+		self.cancelled = true
+		self.pending = {}
+		self.pendingCount = 0
+		self.sliceGen = (self.sliceGen or 0) + 1
+		activeWarmupJobs[self] = nil
+	end
+	activeWarmupJobs[job] = true
+	StartNextWarmupSlice(job)
+	if activeWarmupJobs[job] then
+		return job
+	end
+	return nil
+end
 
 function ns:RequestItemData(itemID)
 	if not itemID or itemID <= 0 or requestedItemLoads[itemID] or failedItemLoads[itemID] then
@@ -2573,14 +2724,18 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
 	elseif event == "GET_ITEM_INFO_RECEIVED" then
 		if arg1 and arg2 == false then
 			failedItemLoads[arg1] = true
+			NotifyItemWarmupLoaded(arg1)
 			return
 		end
+		NotifyItemWarmupLoaded(arg1)
 		ScheduleItemDataRefresh()
 	elseif event == "ITEM_DATA_LOAD_RESULT" then
 		if arg1 and arg2 == false then
 			failedItemLoads[arg1] = true
+			NotifyItemWarmupLoaded(arg1)
 			return
 		end
+		NotifyItemWarmupLoaded(arg1)
 		ScheduleItemDataRefresh()
 	elseif event == "SPELL_DATA_LOAD_RESULT" then
 		if arg1 and requestedSpellLoads[arg1] and arg2 ~= false then
