@@ -497,6 +497,7 @@ ns.Locales.en = {
 	["AHSCAN_STATUS_READY_NOAGE"] = "TradeFlow [%s] | DB: %d items",
 	["AHSCAN_STATUS_EMPTY"] = "TradeFlow [%s] | Native DB empty - click 'Scan Craft' or 'Full AH'",
 	["AHSCAN_STATUS_NEUTRAL_OFF"] = "TradeFlow [%s] | Separate Neutral DB disabled in Settings (main DB protected)",
+	["AHSCAN_STATUS_WARMUP"] = "TradeFlow [%s] | Scanning craft: item cache %d / %d...",
 	["AHSCAN_STATUS_CRAFT"] = "TradeFlow [%s] | Scanning craft: %d / %d (found: %d)...",
 	["AHSCAN_STATUS_FULL_WAIT"] = "TradeFlow [%s] | Requesting full AH listing...",
 	["AHSCAN_STATUS_FULL_PARSE"] = "TradeFlow [%s] | Parsing listings: %d / %d...",

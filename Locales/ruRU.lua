@@ -497,6 +497,7 @@ ns.Locales.ru = {
 	["AHSCAN_STATUS_READY_NOAGE"] = "TradeFlow [%s] | База: %d предм.",
 	["AHSCAN_STATUS_EMPTY"] = "TradeFlow [%s] | Своя база пуста - нажмите «Скан крафта» или «Полный АХ»",
 	["AHSCAN_STATUS_NEUTRAL_OFF"] = "TradeFlow [%s] | Отдельная база выкл. в Настройках (основная база защищена)",
+	["AHSCAN_STATUS_WARMUP"] = "TradeFlow [%s] | Скан крафта: кэш предметов %d / %d...",
 	["AHSCAN_STATUS_CRAFT"] = "TradeFlow [%s] | Скан крафта: %d / %d (найдено: %d)...",
 	["AHSCAN_STATUS_FULL_WAIT"] = "TradeFlow [%s] | Запрос полного списка лотов АХ...",
 	["AHSCAN_STATUS_FULL_PARSE"] = "TradeFlow [%s] | Обработка лотов: %d / %d...",

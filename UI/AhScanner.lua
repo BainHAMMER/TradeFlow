@@ -40,7 +40,7 @@ local function IsNonAuctionableBindType(bindType)
 	return bindType == 1 or bindType == 4 or bindType == 7 or bindType == 8
 end
 
-local function IsNonAuctionableItem(id)
+local function IsNonAuctionableItem(id, requireCached)
 	if type(id) ~= "number" or id <= 0 then
 		return true
 	end
@@ -54,12 +54,23 @@ local function IsNonAuctionableItem(id)
 	if cache and cache[id] then
 		return true
 	end
+	if ns.IsItemLoadFailed and ns:IsItemLoadFailed(id) then
+		return true
+	end
 	if C_Item and C_Item.DoesItemExistByID and not C_Item.DoesItemExistByID(id) then
 		return true
 	end
+	local isCached = not (C_Item and C_Item.IsItemDataCachedByID) or C_Item.IsItemDataCachedByID(id)
+	if not isCached then
+		-- Не дёргаем GetItemInfo вхолостую на некешированных ID, чтобы не забивать очередь запросов клиента
+		return requireCached == true
+	end
 	if C_Item and C_Item.GetItemInfo then
-		local ok, _, _, _, _, _, _, _, _, _, _, _, _, _, bindType = pcall(C_Item.GetItemInfo, id)
-		if ok and bindType ~= nil and IsNonAuctionableBindType(bindType) then
+		local ok, name, _, _, _, _, _, _, _, _, _, _, _, _, bindType = pcall(C_Item.GetItemInfo, id)
+		if not ok or name == nil then
+			return requireCached == true
+		end
+		if bindType ~= nil and IsNonAuctionableBindType(bindType) then
 			if cache then
 				cache[id] = true
 			end
@@ -244,6 +255,13 @@ function ns:RefreshAhScanBar()
 			else
 				scanBar.status:SetText(string.format(L["AHSCAN_STATUS_FULL_WAIT"], marketTag))
 			end
+		elseif activeScan.phase == "warmup" then
+			scanBar.status:SetText(string.format(
+				L["AHSCAN_STATUS_WARMUP"],
+				marketTag,
+				activeScan.warmupDone or 0,
+				activeScan.warmupTotal or 0
+			))
 		else
 			scanBar.status:SetText(string.format(
 				L["AHSCAN_STATUS_CRAFT"],
@@ -399,6 +417,10 @@ local function FinishAhScan(aborted, quiet)
 		return
 	end
 	activeScan = nil
+	if s.warmupJob and s.warmupJob.Cancel then
+		s.warmupJob:Cancel()
+		s.warmupJob = nil
+	end
 	if s.timeoutTimer and s.timeoutTimer.Cancel then
 		s.timeoutTimer:Cancel()
 	end
@@ -413,9 +435,9 @@ local function FinishAhScan(aborted, quiet)
 	if not quiet and ns.Print then
 		local mLabel = s.isNeutral and L["HEADER_MARKET_NEUTRAL"] or L["HEADER_MARKET_FACTION"]
 		if aborted and savedCount > 0 then
-			ns:Print(string.format(L["AHSCAN_STOPPED_SAVED"], savedCount, mLabel))
+			ns:Print(string.format(L["AHSCAN_STOPPED_SAVED"], mLabel, savedCount))
 		elseif not aborted then
-			ns:Print(string.format(L["AHSCAN_DONE_MSG"], savedCount, mLabel))
+			ns:Print(string.format(L["AHSCAN_DONE_MSG"], mLabel, savedCount))
 		end
 	end
 	ns:RefreshAhScanBar()
@@ -449,9 +471,17 @@ local function ScheduleScanThrottleRetry(s, fn)
 	end)
 end
 
-local function CollectChunkBrowseResults(s, results)
+local function CollectChunkBrowseResults(s, results, isFullSnapshot)
 	if type(results) ~= "table" or not s.chunkSet then
 		return
+	end
+	if isFullSnapshot then
+		for id in pairs(s.chunkSet) do
+			if s.results[id] then
+				s.results[id] = nil
+				s.foundCount = math.max(0, (s.foundCount or 0) - 1)
+			end
+		end
 	end
 	for _, r in ipairs(results) do
 		local id = r and r.itemKey and r.itemKey.itemID
@@ -594,37 +624,77 @@ function ns:StartCraftPriceScan(onlyMyProfs)
 		self:AbortActiveDemandScan()
 	end
 
-	local ids = CollectCraftScanItemIDs(onlyMyProfs == true)
-	if #ids == 0 then
+	local candidateIDs = CollectCraftScanItemIDs(onlyMyProfs == true)
+	if #candidateIDs == 0 then
 		return false
-	end
-	local chunks = {}
-	local cur = {}
-	for _, id in ipairs(ids) do
-		cur[#cur + 1] = id
-		if #cur >= BATCH_CHUNK_SIZE then
-			chunks[#chunks + 1] = cur
-			cur = {}
-		end
-	end
-	if #cur > 0 then
-		chunks[#chunks + 1] = cur
 	end
 
 	scanToken = scanToken + 1
-	activeScan = {
-		token = scanToken,
+	local tok = scanToken
+	local s = {
+		token = tok,
 		mode = "craft",
+		phase = "warmup",
+		warmupDone = 0,
+		warmupTotal = #candidateIDs,
 		targetDB = targetDB,
 		isNeutral = isNeutral,
 		marketKey = marketKey,
-		chunks = chunks,
+		chunks = {},
 		chunkIdx = 0,
 		results = {},
 		foundCount = 0,
 	}
+	activeScan = s
 	ns:RefreshAhScanBar()
-	SendNextCraftChunk()
+
+	local function BeginChunkedCraftScan()
+		if activeScan ~= s or s.token ~= tok then
+			return
+		end
+		s.warmupJob = nil
+		if not IsAuctionHouseOpen() then
+			FinishAhScan(true, false)
+			return
+		end
+		local chunks = {}
+		local cur = {}
+		for _, id in ipairs(candidateIDs) do
+			if not IsNonAuctionableItem(id, true) then
+				cur[#cur + 1] = id
+				if #cur >= BATCH_CHUNK_SIZE then
+					chunks[#chunks + 1] = cur
+					cur = {}
+				end
+			end
+		end
+		if #cur > 0 then
+			chunks[#chunks + 1] = cur
+		end
+		if #chunks == 0 then
+			FinishAhScan(false, false)
+			return
+		end
+		s.chunks = chunks
+		s.phase = "scan"
+		ns:RefreshAhScanBar()
+		SendNextCraftChunk()
+	end
+
+	if self.WarmItemDataBatch then
+		local job = self:WarmItemDataBatch(candidateIDs, function(done, total)
+			if activeScan == s and s.token == tok then
+				s.warmupDone = done
+				s.warmupTotal = total
+				ns:RefreshAhScanBar()
+			end
+		end, BeginChunkedCraftScan)
+		if job and activeScan == s and s.phase == "warmup" then
+			s.warmupJob = job
+		end
+	else
+		BeginChunkedCraftScan()
+	end
 	return true
 end
 
@@ -771,13 +841,13 @@ scanFrame:SetScript("OnEvent", function(_, event, arg1)
 		local s = activeScan
 		if s and s.mode == "craft" and s.awaitingResults and C_AuctionHouse and C_AuctionHouse.GetBrowseResults then
 			s.gotInitialUpdate = true
-			CollectChunkBrowseResults(s, C_AuctionHouse.GetBrowseResults())
+			CollectChunkBrowseResults(s, C_AuctionHouse.GetBrowseResults(), true)
 			ContinueCraftChunk()
 		end
 	elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
 		local s = activeScan
 		if s and s.mode == "craft" and s.awaitingResults and s.gotInitialUpdate and type(arg1) == "table" then
-			CollectChunkBrowseResults(s, arg1)
+			CollectChunkBrowseResults(s, arg1, false)
 			ContinueCraftChunk()
 		end
 	elseif event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
