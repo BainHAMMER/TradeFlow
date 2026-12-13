@@ -3,13 +3,89 @@ local L = ns.L
 
 -------------------------------------------------------------------------------
 -- Встроенный сканер цен АХ (отвязка от Auctionator + раздельная БД для нейтрального АХ)
--- Режим 1: «Скан крафта» (C_AuctionHouse.SearchForItemKeys, чанки по 100, без 15-мин КД)
+-- Режим 1: «Скан крафта» (C_AuctionHouse.SearchForItemKeys, чанки по 50 без BoP, без 15-мин КД)
 -- Режим 2: «Полный АХ» (C_AuctionHouse.ReplicateItems, КД 15 мин, разбор батчами без фриза)
 -------------------------------------------------------------------------------
-local BATCH_CHUNK_SIZE = 100
+local BATCH_CHUNK_SIZE = 50
+local CRAFT_CHUNK_DELAY = 0.25
 local FULL_SCAN_COOLDOWN = 900
 local MAX_THROTTLE_RETRIES = 18
 local REPLICATE_SLICE_SIZE = 2500
+
+local vendorScrollItemSet = nil
+
+local function GetVendorScrollItemSet()
+	if not vendorScrollItemSet then
+		vendorScrollItemSet = {}
+		for _, info in pairs(ns.VendorRecipeScrolls or {}) do
+			local scrollID = type(info) == "table" and info[1] or nil
+			if type(scrollID) == "number" and scrollID > 0 then
+				vendorScrollItemSet[scrollID] = true
+			end
+		end
+	end
+	return vendorScrollItemSet
+end
+
+local function GetNonAuctionableCache()
+	if ns.db then
+		ns.db.nonAuctionableItems = ns.db.nonAuctionableItems or {}
+		return ns.db.nonAuctionableItems
+	end
+	return nil
+end
+
+local function IsNonAuctionableBindType(bindType)
+	-- 1 = BoP (OnAcquire), 4 = Quest, 7 = WoWAccount, 8 = BNetAccount
+	return bindType == 1 or bindType == 4 or bindType == 7 or bindType == 8
+end
+
+local function IsNonAuctionableItem(id)
+	if type(id) ~= "number" or id <= 0 then
+		return true
+	end
+	if ns.IsVendorItem and ns:IsVendorItem(id) then
+		return true
+	end
+	if GetVendorScrollItemSet()[id] then
+		return true
+	end
+	local cache = GetNonAuctionableCache()
+	if cache and cache[id] then
+		return true
+	end
+	if C_Item and C_Item.DoesItemExistByID and not C_Item.DoesItemExistByID(id) then
+		return true
+	end
+	if C_Item and C_Item.GetItemInfo then
+		local ok, _, _, _, _, _, _, _, _, _, _, _, _, _, bindType = pcall(C_Item.GetItemInfo, id)
+		if ok and bindType ~= nil and IsNonAuctionableBindType(bindType) then
+			if cache then
+				cache[id] = true
+			end
+			return true
+		end
+	end
+	return false
+end
+
+local function LearnNonAuctionableFromSet(idSet)
+	if type(idSet) ~= "table" or not (C_Item and C_Item.GetItemInfo) then
+		return
+	end
+	local cache = GetNonAuctionableCache()
+	if not cache then
+		return
+	end
+	for id in pairs(idSet) do
+		if not cache[id] then
+			local ok, _, _, _, _, _, _, _, _, _, _, _, _, _, bindType = pcall(C_Item.GetItemInfo, id)
+			if ok and bindType ~= nil and IsNonAuctionableBindType(bindType) then
+				cache[id] = true
+			end
+		end
+	end
+end
 
 local scanBar = nil
 local activeScan = nil
@@ -119,12 +195,11 @@ function ns:RefreshAhScanBar()
 		local craftBtn = CreateFrame("Button", nil, scanBar, "UIPanelButtonTemplate")
 		craftBtn:SetSize(116, 22)
 		craftBtn:SetPoint("RIGHT", fullBtn, "LEFT", -6, 0)
-		craftBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-		craftBtn:SetScript("OnClick", function(_, button)
+		craftBtn:SetScript("OnClick", function()
 			if activeScan then
 				ns:StopAhScan(false)
 			else
-				ns:StartCraftPriceScan(button == "RightButton")
+				ns:StartCraftPriceScan(false)
 			end
 		end)
 		craftBtn:SetScript("OnEnter", function(self)
@@ -233,7 +308,7 @@ local function CollectCraftScanItemIDs(onlyMyProfs)
 	local seen = {}
 	local list = {}
 	local function Add(id)
-		if type(id) == "number" and id > 0 and not seen[id] and not (ns.IsVendorItem and ns:IsVendorItem(id)) then
+		if type(id) == "number" and id > 0 and not seen[id] and not IsNonAuctionableItem(id) then
 			seen[id] = true
 			list[#list + 1] = id
 		end
@@ -327,6 +402,9 @@ local function FinishAhScan(aborted, quiet)
 	if s.timeoutTimer and s.timeoutTimer.Cancel then
 		s.timeoutTimer:Cancel()
 	end
+	if s.chunkSet then
+		LearnNonAuctionableFromSet(s.chunkSet)
+	end
 	local savedCount = 0
 	if s.results and next(s.results) ~= nil and ns.RecordScannedPrices then
 		local now = time and time() or 0
@@ -360,10 +438,12 @@ local function ScheduleScanThrottleRetry(s, fn)
 		FinishAhScan(true, false)
 		return
 	end
+	s.pendingThrottleFn = fn
 	local tok = s.token
 	local idx = s.chunkIdx
-	C_Timer.After(0.35, function()
-		if activeScan == s and s.token == tok and s.chunkIdx == idx then
+	C_Timer.After(1.0, function()
+		if activeScan == s and s.token == tok and s.chunkIdx == idx and s.pendingThrottleFn == fn then
+			s.pendingThrottleFn = nil
 			fn()
 		end
 	end)
@@ -379,6 +459,10 @@ local function CollectChunkBrowseResults(s, results)
 			local qty = tonumber(r.totalQuantity) or 0
 			local price = (tonumber(r.minPrice) and r.minPrice > 0) and r.minPrice or nil
 			if price then
+				local naCache = GetNonAuctionableCache()
+				if naCache and naCache[id] then
+					naCache[id] = nil
+				end
 				local prev = s.results[id]
 				if not prev then
 					s.results[id] = { price = price, qty = qty }
@@ -405,10 +489,31 @@ local function ContinueCraftChunk()
 			return
 		end
 		s.throttleRetries = 0
+		s.pendingThrottleFn = nil
 		pcall(C_AuctionHouse.RequestMoreBrowseResults)
 	else
 		s.awaitingResults = false
-		SendNextCraftChunk()
+		if s.timeoutTimer and s.timeoutTimer.Cancel then
+			s.timeoutTimer:Cancel()
+			s.timeoutTimer = nil
+		end
+		LearnNonAuctionableFromSet(s.chunkSet)
+		if not s.chunks[s.chunkIdx + 1] then
+			FinishAhScan(false, false)
+			return
+		end
+		if C_Timer and C_Timer.After then
+			local tok = s.token
+			local idx = s.chunkIdx
+			C_Timer.After(CRAFT_CHUNK_DELAY, function()
+				if activeScan == s and s.token == tok and s.chunkIdx == idx then
+					LearnNonAuctionableFromSet(s.chunkSet)
+					SendNextCraftChunk()
+				end
+			end)
+		else
+			SendNextCraftChunk()
+		end
 	end
 end
 
@@ -431,6 +536,7 @@ SendNextCraftChunk = function()
 		return
 	end
 	s.throttleRetries = 0
+	s.pendingThrottleFn = nil
 	s.chunkIdx = s.chunkIdx + 1
 	s.chunkSet = {}
 	local keys = {}
@@ -531,8 +637,6 @@ local function ProcessReplicateSlice(s)
 		FinishAhScan(true, false)
 		return
 	end
-	local getStatus = C_AuctionHouse.GetItemCommodityStatus
-	local itemStatusEnum = Enum and Enum.ItemCommodityStatus and Enum.ItemCommodityStatus.Item
 	local stopIdx = math.min(s.totalLots - 1, s.nextIdx + REPLICATE_SLICE_SIZE - 1)
 	for i = s.nextIdx, stopIdx do
 		local _, _, count, _, _, _, _, _, _, buyoutPrice, _, _, _, _, _, _, itemID = getInfo(i)
@@ -540,13 +644,7 @@ local function ProcessReplicateSlice(s)
 		local bp = tonumber(buyoutPrice) or 0
 		local cnt = math.max(1, tonumber(count) or 1)
 		if id and id > 0 and bp > 0 then
-			local unitP = bp
-			if cnt > 1 and getStatus and itemStatusEnum then
-				local okSt, st = pcall(getStatus, id)
-				if okSt and st == itemStatusEnum then
-					unitP = math.max(1, math.floor(bp / cnt + 0.5))
-				end
-			end
+			local unitP = (cnt > 1) and math.max(1, math.floor(bp / cnt + 0.5)) or bp
 			local prev = s.results[id]
 			if not prev then
 				s.results[id] = { price = unitP, qty = cnt }
@@ -649,6 +747,7 @@ for _, ev in ipairs({
 	"AUCTION_HOUSE_CLOSED",
 	"AUCTION_HOUSE_BROWSE_RESULTS_UPDATED",
 	"AUCTION_HOUSE_BROWSE_RESULTS_ADDED",
+	"AUCTION_HOUSE_THROTTLED_SYSTEM_READY",
 	"REPLICATE_ITEM_LIST_UPDATE",
 }) do
 	pcall(scanFrame.RegisterEvent, scanFrame, ev)
@@ -680,6 +779,13 @@ scanFrame:SetScript("OnEvent", function(_, event, arg1)
 		if s and s.mode == "craft" and s.awaitingResults and s.gotInitialUpdate and type(arg1) == "table" then
 			CollectChunkBrowseResults(s, arg1)
 			ContinueCraftChunk()
+		end
+	elseif event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
+		local s = activeScan
+		if s and s.mode == "craft" and s.pendingThrottleFn then
+			local fn = s.pendingThrottleFn
+			s.pendingThrottleFn = nil
+			fn()
 		end
 	elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
 		local s = activeScan
