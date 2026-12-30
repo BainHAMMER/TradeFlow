@@ -860,7 +860,6 @@ StartNextWarmupSlice = function(job)
 			job.sliceGen = (job.sliceGen or 0) + 1
 			local gen = job.sliceGen
 			for _, id in ipairs(toRequest) do
-				requestedItemLoads[id] = true
 				pcall(C_Item.RequestLoadItemDataByID, id)
 			end
 			if job.pendingCount > 0 and not job.advancing and C_Timer and C_Timer.After then
@@ -988,7 +987,7 @@ local function ScheduleItemDataRefresh()
 			pendingItemRefresh = false
 			if ns.mainFrame and ns.mainFrame:IsShown() then
 				if ns.InvalidatePrices then
-					ns:InvalidatePrices()
+					ns:InvalidatePrices(false, true)
 				elseif ns.RefreshVisibleUI then
 					ns:RefreshVisibleUI()
 				end
@@ -2721,22 +2720,18 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
 			ns:HideMainWindow()
 			ns.isClosingFromBlizz = false
 		end
-	elseif event == "GET_ITEM_INFO_RECEIVED" then
+	elseif event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
 		if arg1 and arg2 == false then
 			failedItemLoads[arg1] = true
 			NotifyItemWarmupLoaded(arg1)
 			return
 		end
 		NotifyItemWarmupLoaded(arg1)
-		ScheduleItemDataRefresh()
-	elseif event == "ITEM_DATA_LOAD_RESULT" then
-		if arg1 and arg2 == false then
-			failedItemLoads[arg1] = true
-			NotifyItemWarmupLoaded(arg1)
-			return
+		-- Игнорируем чужие фоновые подгрузки предметов (TSM и др.), обновляем UI только по запросам TradeFlow
+		if arg1 and requestedItemLoads[arg1] == true then
+			requestedItemLoads[arg1] = "done"
+			ScheduleItemDataRefresh()
 		end
-		NotifyItemWarmupLoaded(arg1)
-		ScheduleItemDataRefresh()
 	elseif event == "SPELL_DATA_LOAD_RESULT" then
 		if arg1 and requestedSpellLoads[arg1] and arg2 ~= false then
 			if ns.mainFrame and ns.mainFrame:IsShown() then

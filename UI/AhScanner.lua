@@ -80,24 +80,6 @@ local function IsNonAuctionableItem(id, requireCached)
 	return false
 end
 
-local function LearnNonAuctionableFromSet(idSet)
-	if type(idSet) ~= "table" or not (C_Item and C_Item.GetItemInfo) then
-		return
-	end
-	local cache = GetNonAuctionableCache()
-	if not cache then
-		return
-	end
-	for id in pairs(idSet) do
-		if not cache[id] then
-			local ok, _, _, _, _, _, _, _, _, _, _, _, _, _, bindType = pcall(C_Item.GetItemInfo, id)
-			if ok and bindType ~= nil and IsNonAuctionableBindType(bindType) then
-				cache[id] = true
-			end
-		end
-	end
-end
-
 local scanBar = nil
 local activeScan = nil
 local scanToken = 0
@@ -424,9 +406,6 @@ local function FinishAhScan(aborted, quiet)
 	if s.timeoutTimer and s.timeoutTimer.Cancel then
 		s.timeoutTimer:Cancel()
 	end
-	if s.chunkSet then
-		LearnNonAuctionableFromSet(s.chunkSet)
-	end
 	local savedCount = 0
 	if s.results and next(s.results) ~= nil and ns.RecordScannedPrices then
 		local now = time and time() or 0
@@ -473,7 +452,21 @@ end
 
 local function CollectChunkBrowseResults(s, results, isFullSnapshot)
 	if type(results) ~= "table" or not s.chunkSet then
-		return
+		return false
+	end
+	-- Игнорируем чужую непустую выдачу (например, SearchForFavorites при открытии АХ)
+	if #results > 0 then
+		local matchedAny = false
+		for _, r in ipairs(results) do
+			local id = r and r.itemKey and r.itemKey.itemID
+			if id and s.chunkSet[id] then
+				matchedAny = true
+				break
+			end
+		end
+		if not matchedAny then
+			return false
+		end
 	end
 	if isFullSnapshot then
 		for id in pairs(s.chunkSet) do
@@ -506,6 +499,7 @@ local function CollectChunkBrowseResults(s, results, isFullSnapshot)
 			end
 		end
 	end
+	return true
 end
 
 local function ContinueCraftChunk()
@@ -527,7 +521,6 @@ local function ContinueCraftChunk()
 			s.timeoutTimer:Cancel()
 			s.timeoutTimer = nil
 		end
-		LearnNonAuctionableFromSet(s.chunkSet)
 		if not s.chunks[s.chunkIdx + 1] then
 			FinishAhScan(false, false)
 			return
@@ -537,7 +530,6 @@ local function ContinueCraftChunk()
 			local idx = s.chunkIdx
 			C_Timer.After(CRAFT_CHUNK_DELAY, function()
 				if activeScan == s and s.token == tok and s.chunkIdx == idx then
-					LearnNonAuctionableFromSet(s.chunkSet)
 					SendNextCraftChunk()
 				end
 			end)
@@ -840,15 +832,17 @@ scanFrame:SetScript("OnEvent", function(_, event, arg1)
 	elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
 		local s = activeScan
 		if s and s.mode == "craft" and s.awaitingResults and C_AuctionHouse and C_AuctionHouse.GetBrowseResults then
-			s.gotInitialUpdate = true
-			CollectChunkBrowseResults(s, C_AuctionHouse.GetBrowseResults(), true)
-			ContinueCraftChunk()
+			if CollectChunkBrowseResults(s, C_AuctionHouse.GetBrowseResults(), true) then
+				s.gotInitialUpdate = true
+				ContinueCraftChunk()
+			end
 		end
 	elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
 		local s = activeScan
 		if s and s.mode == "craft" and s.awaitingResults and s.gotInitialUpdate and type(arg1) == "table" then
-			CollectChunkBrowseResults(s, arg1, false)
-			ContinueCraftChunk()
+			if CollectChunkBrowseResults(s, arg1, false) then
+				ContinueCraftChunk()
+			end
 		end
 	elseif event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
 		local s = activeScan
