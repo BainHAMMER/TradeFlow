@@ -6,7 +6,10 @@ local L = ns.L
 -------------------------------------------------------------------------------
 local AUCTION_CUT = 0.05
 ns.AUCTION_CUT = AUCTION_CUT
+local AUCTION_PRICE_CACHE_TTL = 60
 local priceRev = 1
+local auctionPriceCache = {}
+local auctionPriceCacheAt = 0
 local reagentPriceCache = {}
 local recipeEconomyCache = {}
 
@@ -333,10 +336,14 @@ function ns:GetPriceRevision()
 	return priceRev
 end
 
-function ns:InvalidatePrices(noRefresh)
+function ns:InvalidatePrices(noRefresh, keepAuctionPrices)
 	priceRev = priceRev + 1
 	wipe(reagentPriceCache)
 	wipe(recipeEconomyCache)
+	if not keepAuctionPrices then
+		wipe(auctionPriceCache)
+		auctionPriceCacheAt = 0
+	end
 	if self.NotifyModules then
 		self:NotifyModules("OnPricesInvalidated", noRefresh)
 	end
@@ -410,19 +417,42 @@ function ns:GetAuctionPrice(itemID, ignoreNeutral)
 	if not itemID or itemID <= 0 then
 		return nil, nil, nil
 	end
+	local nowT = GetTime and GetTime() or 0
+	if nowT > 0 and auctionPriceCacheAt > 0 and (nowT - auctionPriceCacheAt) > AUCTION_PRICE_CACHE_TTL then
+		wipe(auctionPriceCache)
+		auctionPriceCacheAt = nowT
+	elseif auctionPriceCacheAt == 0 then
+		auctionPriceCacheAt = nowT
+	end
+	local cacheKey = ignoreNeutral and -itemID or itemID
+	local cached = auctionPriceCache[cacheKey]
+	if cached ~= nil then
+		if cached == false then
+			return nil, nil, nil
+		end
+		return cached[1], cached[2], cached[3]
+	end
+	local function Store(p, src, age)
+		if p then
+			auctionPriceCache[cacheKey] = { p, src, age }
+		else
+			auctionPriceCache[cacheKey] = false
+		end
+		return p, src, age
+	end
 	if not ignoreNeutral and self.IsNeutralMarketActive and self:IsNeutralMarketActive() then
 		local mdb = self.GetMarketDB and self:GetMarketDB()
 		local np, nage = GetNativePriceEntry(mdb, itemID)
 		if np then
-			return np, "neutral", nage
+			return Store(np, "neutral", nage)
 		end
 		local s = mdb and mdb.ahStock and mdb.ahStock[itemID]
 		if s and type(s.price) == "number" and s.price > 0 then
 			local now = time and time() or 0
 			local age = (now > 0 and s.ts and s.ts > 0) and math.max(0, math.floor((now - s.ts) / 86400)) or 0
-			return s.price, "neutral", age
+			return Store(s.price, "neutral", age)
 		end
-		return nil, nil, nil
+		return Store(nil, nil, nil)
 	end
 	local nativeP, nativeAge = GetNativePriceEntry(self.realmDB, itemID)
 	local atrP, atrAge = nil, nil
@@ -441,19 +471,19 @@ function ns:GetAuctionPrice(itemID, ignoreNeutral)
 	end
 	if nativeP then
 		if not atrP or (atrAge == nil) or ((nativeAge or 0) <= atrAge) then
-			return nativeP, "tradeflow", nativeAge
+			return Store(nativeP, "tradeflow", nativeAge)
 		end
 	end
 	if atrP then
-		return atrP, "auctionator", atrAge
+		return Store(atrP, "auctionator", atrAge)
 	end
 	if TSM_API and TSM_API.GetCustomPriceValue then
 		local ok, val = pcall(TSM_API.GetCustomPriceValue, "first(DBRecent, DBMinBuyout, DBMarket)", "i:" .. itemID)
 		if ok and type(val) == "number" and val > 0 then
-			return val, "tsm", nil
+			return Store(val, "tsm", nil)
 		end
 	end
-	return nil, nil, nil
+	return Store(nil, nil, nil)
 end
 
 -- Возвращает: fee (медь), reqSkill (требуемый навык у тренера), isTrainerRecipe
