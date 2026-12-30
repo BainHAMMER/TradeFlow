@@ -1,5 +1,24 @@
 # Changelog / Список изменений
 
+## v1.3.2-beta.1
+### RU
+- **Встроенный сканер АХ («Скан крафта» и «Полный АХ»):**
+  - **Дозированный прогрев кэша предметов перед сканом:** «Скан крафта» теперь подгружает некешированные данные предметов пачками по 40 ID перед фильтрацией и сборкой ключей `MakeItemKey` — устранены ложные `Лоты не найдены (0)` на предметах из диапазона `249000+` (станки, новые реагенты и т. д.), а все BoP, квестовые, аккаунтные и вендорные свитки надёжно отсекаются до первого запроса к АХ и запоминаются в кэше.
+  - **Стабильность скана:** чанки по 50 предметов, пауза `0.25с` между чанками, ожидание `AUCTION_HOUSE_THROTTLED_SYSTEM_READY`, игнор чужой выдачи браузера АХ (например, фонового избранного), исправлен порядок аргументов в итоговом сообщении и расчёт цены за штуку в `Полном АХ` (`ReplicateItems`).
+  - Та же защита прогревом кэша перед `MakeItemKey` добавлена в **Анализатор спроса** и **Снайпер** — на свежем входе в игру они больше не ловят ложные `0` по некешированным позициям.
+- **Устранены периодические фризы при включённом TSM:**
+  - Добавлена мемоизация `GetAuctionPrice` (с кешированием промахов и TTL 60с), чтобы не пересчитывать тяжёлый `TSM_API.GetCustomPriceValue` сотни раз за кадр.
+  - Обработчики `GET_ITEM_INFO_RECEIVED` / `ITEM_DATA_LOAD_RESULT` теперь игнорируют фоновую загрузку предметов других аддонов (включая TSM) и не сбрасывают кэш цен АХ при подгрузке имён/иконок.
+
+### EN
+- **Built-in AH Scanner (Scan Craft & Full AH):**
+  - **Paced client item-cache warmup before scanning:** Scan Craft now loads uncached item data in paced 40-ID slices before BoP filtering and `MakeItemKey` calls — fixing false `0 / no lots found` results on uncached `249000+` items (workstations, reagents, etc.) and filtering out all BoP, quest, account-bound, and vendor recipe scrolls before the first AH query.
+  - **Scanner reliability:** 50-item chunks with `0.25s` pacing, `AUCTION_HOUSE_THROTTLED_SYSTEM_READY` support, foreign browse-result guard (ignores background Favorites queries), fixed completion summary formatting, and fixed per-unit buyout calculation in Full AH (`ReplicateItems`).
+  - Added the same item-cache warmup guard before `MakeItemKey` in **Demand Analyzer** and **Sniper** to prevent cold-login false zeroes.
+- **Fixed periodic freezes when TradeFlow is open alongside TSM:**
+  - Memoized `GetAuctionPrice` (both hits and misses, 60s TTL) to avoid repeatedly invoking `TSM_API.GetCustomPriceValue` hundreds of times per UI redraw.
+  - Scoped `GET_ITEM_INFO_RECEIVED` / `ITEM_DATA_LOAD_RESULT` strictly to TradeFlow's own item requests (ignoring TSM background item loads) and preserved the AH price cache during UI item-data refreshes.
+
 ## v1.3.1
 ### RU
 - **Улучшение маршрутов Калькулятора прокачки по всем профессиям (1-300):**
