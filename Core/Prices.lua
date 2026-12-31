@@ -268,7 +268,59 @@ end
 
 local deBuddyCache = {}
 
-function ns:GetItemDisenchantInfo(itemID)
+local function GetCharEnchantingRank(ownerCharKey)
+	local myKey = ns.CharKey and ns:CharKey() or nil
+	if not ownerCharKey or ownerCharKey == "" or ownerCharKey == myKey then
+		local p = ns.playerProfessions and ns.playerProfessions[333]
+		return (p and tonumber(p.rank)) or 0
+	end
+	local cData = ns.realmDB and ns.realmDB.chars and ns.realmDB.chars[ownerCharKey]
+	local p = cData and cData.professions and cData.professions[333]
+	return (p and tonumber(p.rank)) or 0
+end
+
+local function GetMaxRealmEnchantingRank()
+	local best = GetCharEnchantingRank(nil)
+	local chars = ns.realmDB and ns.realmDB.chars
+	if type(chars) == "table" then
+		for _, cData in pairs(chars) do
+			local p = type(cData) == "table" and cData.professions and cData.professions[333]
+			local r = (p and tonumber(p.rank)) or 0
+			if r > best then
+				best = r
+			end
+		end
+	end
+	return best
+end
+
+local function CanDisenchantForOwner(bindType, reqSkill, ownerCharKey)
+	local need = tonumber(reqSkill) or 1
+	if GetCharEnchantingRank(ownerCharKey) >= need then
+		return true
+	end
+	-- BoP (1) и квестовые (4) нельзя передать альту — распылить может только сам крафтер
+	if bindType == 1 or bindType == 4 then
+		return false
+	end
+	if ns.db and ns.db.options and ns.db.options.profitIncludeAlts == true then
+		return GetMaxRealmEnchantingRank() >= need
+	end
+	return false
+end
+
+function ns:IsItemNonAuctionableBind(itemID)
+	if not (itemID and itemID > 0 and C_Item and C_Item.GetItemInfo) then
+		return false
+	end
+	if C_Item.IsItemDataCachedByID and not C_Item.IsItemDataCachedByID(itemID) then
+		return false
+	end
+	local ok, _, _, _, _, _, _, _, _, _, _, _, _, _, bindType = pcall(C_Item.GetItemInfo, itemID)
+	return ok and (bindType == 1 or bindType == 4 or bindType == 7 or bindType == 8) or false
+end
+
+function ns:GetItemDisenchantInfo(itemID, ownerCharKey, ignoreOwnerCheck)
 	if self.db and self.db.options and self.db.options.includeDisenchant == false then
 		return nil
 	end
@@ -285,8 +337,10 @@ function ns:GetItemDisenchantInfo(itemID)
 	if not IsDisenchantableItem(itemID, quality, iLevel, equipLoc, classID, subclassID, bindType) then
 		return nil
 	end
-	-- Навык только для показа: Наложение чар у персонажа не требуем, распылять может и другой (bf97f2e)
 	local reqSkill = DisenchantSkill(quality, iLevel)
+	if not ignoreOwnerCheck and not CanDisenchantForOwner(bindType, reqSkill, ownerCharKey) then
+		return nil
+	end
 	local yields = nil
 	local deApi = _G.DisenchantBuddy and _G.DisenchantBuddy.API and _G.DisenchantBuddy.API.v1
 	if deApi and type(deApi.GetDisenchantResults) == "function" then
@@ -598,8 +652,9 @@ ns.OUTPUT_SOURCES = OUTPUT_SOURCES
 
 -- Экономика рецепта: craftCost, outputValue, netProfit, reagentBreakdown, outputSource,
 -- alts — выручка по каждому источнику { vendor, ah, disenchant } (только те, что есть)
-function ns:GetRecipeEconomy(recipeID)
-	local cached = recipeEconomyCache[recipeID]
+function ns:GetRecipeEconomy(recipeID, ownerCharKey)
+	local cacheKey = (ownerCharKey and ownerCharKey ~= "") and (tostring(recipeID) .. ":" .. ownerCharKey) or recipeID
+	local cached = recipeEconomyCache[cacheKey]
 	if cached then
 		return cached[1], cached[2], cached[3], cached[4], cached[5], cached[6]
 	end
@@ -643,14 +698,14 @@ function ns:GetRecipeEconomy(recipeID)
 		if vendorSell > 0 then
 			alts.vendor = vendorSell
 		end
-		if not vendorOnly then
+		if not vendorOnly and not self:IsItemNonAuctionableBind(rec.outputItemID) then
 			local ahUnit = self:GetAuctionPrice(rec.outputItemID)
 			if ahUnit and ahUnit > 0 then
 				local cut = self.GetActiveAuctionCut and self:GetActiveAuctionCut() or AUCTION_CUT
 				alts.ah = math.floor(ahUnit * numMade * (1 - cut) + 0.5)
 			end
 		end
-		local deNet = self:GetItemDisenchantInfo(rec.outputItemID)
+		local deNet = self:GetItemDisenchantInfo(rec.outputItemID, ownerCharKey)
 		if deNet then
 			alts.disenchant = math.floor(deNet * numMade + 0.5)
 		end
@@ -665,7 +720,7 @@ function ns:GetRecipeEconomy(recipeID)
 	end
 
 	local netProfit = (craftCost and outputValue) and (outputValue - craftCost) or nil
-	recipeEconomyCache[recipeID] = { craftCost, outputValue, netProfit, breakdown, outputSource, alts }
+	recipeEconomyCache[cacheKey] = { craftCost, outputValue, netProfit, breakdown, outputSource, alts }
 	return craftCost, outputValue, netProfit, breakdown, outputSource, alts
 end
 

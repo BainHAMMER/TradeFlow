@@ -2584,7 +2584,7 @@ function ns:ToggleSettingsFrame()
 			{ key = "deductVendorInRoute", label = L["PLANNER_DEDUCT_VENDOR"], tip = L["OPT_DEDUCT_VENDOR_TIP"], defaultTrue = true,  invalidatePrices = true },
 			{ key = "autoSubcrafts",       label = L["AUTO_SUBCRAFTS"],        tip = L["OPT_AUTO_SUBCRAFTS_TIP"], defaultTrue = true,  invalidatePrices = false },
 			{ key = "includeDisenchant",   label = L["OPT_INCLUDE_DE"],        tip = L["OPT_INCLUDE_DE_TIP"],     defaultTrue = true,  invalidatePrices = true },
-			{ key = "profitIncludeAlts",   label = L["OPT_INCLUDE_ALTS"],      tip = L["OPT_INCLUDE_ALTS_TIP"],   defaultTrue = false, invalidatePrices = false },
+			{ key = "profitIncludeAlts",   label = L["OPT_INCLUDE_ALTS"],      tip = L["OPT_INCLUDE_ALTS_TIP"],   defaultTrue = false, invalidatePrices = true },
 			{ key = "tooltipExtraInfo",    label = L["OPT_TOOLTIP_EXTRA"],     tip = L["OPT_TOOLTIP_EXTRA_TIP"],  defaultTrue = false, invalidatePrices = false },
 			{ key = "groupByCategory",     label = L["GROUP_BY_CATEGORY"],     tip = L["OPT_GROUP_CAT_TIP"],      defaultTrue = false, invalidatePrices = false },
 			{ key = "checkAuctionStock",   label = L["OPT_AH_STOCK"],          tip = L["OPT_AH_STOCK_TIP"],       defaultTrue = false, invalidatePrices = false },

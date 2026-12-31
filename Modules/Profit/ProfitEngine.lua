@@ -28,7 +28,9 @@ local function EvalRecipeForChannel(rec, craftCost, alts, channel)
 	local vendorVal = (alts and alts.vendor) or 0
 	local deVal = (alts and alts.disenchant) or 0
 	local ahVal = (alts and alts.ah) or 0
-	if ahVal == 0 and rec and rec.outputItemID and rec.outputItemID > 0 then
+	if ahVal == 0 and rec and rec.outputItemID and rec.outputItemID > 0
+		and not (ns.IsItemNonAuctionableBind and ns:IsItemNonAuctionableBind(rec.outputItemID))
+	then
 		local ahUnit = ns:GetAuctionPrice(rec.outputItemID)
 		if ahUnit and ahUnit > 0 then
 			local cut = ns.GetActiveAuctionCut and ns:GetActiveAuctionCut() or AUCTION_CUT
@@ -105,7 +107,7 @@ local function GetMaxAuctionAgeDays(outItemID, outSource, breakdown)
 	if outSource == "ah" and outItemID then
 		maxAge = MergeAge(maxAge, outItemID)
 	elseif outSource == "disenchant" and outItemID and ns.GetItemDisenchantInfo then
-		local _, yields = ns:GetItemDisenchantInfo(outItemID)
+		local _, yields = ns:GetItemDisenchantInfo(outItemID, nil, true)
 		if yields then
 			for _, y in ipairs(yields) do
 				maxAge = MergeAge(maxAge, y.itemID)
@@ -253,7 +255,7 @@ local function EvaluateGoldPerHour(recipeID, evalOut, outItemID, outSource)
 	if outSource == "ah" and outItemID then
 		maxAge = MergeAge(maxAge, outItemID)
 	elseif outSource == "disenchant" and outItemID and ns.GetItemDisenchantInfo then
-		local _, yields = ns:GetItemDisenchantInfo(outItemID)
+		local _, yields = ns:GetItemDisenchantInfo(outItemID, nil, true)
 		if yields then
 			for _, y in ipairs(yields) do
 				maxAge = MergeAge(maxAge, y.itemID)
@@ -450,7 +452,8 @@ function ns:BuildProfitList(opts)
 	local entries = {}
 	for recipeID, meta in pairs(collected) do
 		local rec = self:GetRecipeRecord(recipeID)
-		local craftCost, _, _, breakdown, _, alts = self:GetRecipeEconomy(recipeID)
+		local ownerChar = meta.isAlt and meta.ownerName or nil
+		local craftCost, _, _, breakdown, _, alts = self:GetRecipeEconomy(recipeID, ownerChar)
 		local evalOut, evalProfit, evalSource = EvalRecipeForChannel(rec, craftCost, alts, channel)
 		if evalProfit and evalProfit > 0 then
 			local name, icon, outItemID, _, _, hex = self:GetRecipeDisplay(recipeID)
@@ -463,7 +466,9 @@ function ns:BuildProfitList(opts)
 				end
 				if channel == "all" then
 					local ahVal = alts.ah or 0
-					if ahVal == 0 and outItemID and outItemID > 0 then
+					if ahVal == 0 and outItemID and outItemID > 0
+						and not (self.IsItemNonAuctionableBind and self:IsItemNonAuctionableBind(outItemID))
+					then
 						local ahUnit = self:GetAuctionPrice(outItemID)
 						if ahUnit and ahUnit > 0 then
 							local cut = self.GetActiveAuctionCut and self:GetActiveAuctionCut() or AUCTION_CUT

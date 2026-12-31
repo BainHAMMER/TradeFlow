@@ -1143,7 +1143,7 @@ function ProfitMod:CreateView(parent)
 				return
 			end
 			if e.recipeID and ns.ShowRecipeTooltip then
-				ns:ShowRecipeTooltip(self, e.recipeID)
+				ns:ShowRecipeTooltip(self, e.recipeID, e.isAlt and e.ownerName or nil)
 				if GameTooltip and GameTooltip.IsShown and GameTooltip:IsShown() then
 					local addedGap = false
 					if e.gph and e.gph > 0 then

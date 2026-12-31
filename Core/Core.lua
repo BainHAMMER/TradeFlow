@@ -1143,7 +1143,7 @@ function ns:AddDisenchantTooltipLines(tooltip, deNet, yields, reqEnch)
 end
 
 -- Нативный тултип рецепта (или создаваемого им предмета) + инфо о порогах и ценах
-function ns:ShowRecipeTooltip(owner, recipeID)
+function ns:ShowRecipeTooltip(owner, recipeID, ownerCharKey)
 	if not recipeID or recipeID <= 0 then
 		return
 	end
@@ -1170,7 +1170,7 @@ function ns:ShowRecipeTooltip(owner, recipeID)
 				0.9, 0.8, 0.5, 1, 1, 1
 			)
 		end
-		local cost, outVal, profit, _, outSource = self:GetRecipeEconomy(recipeID)
+		local cost, outVal, profit, _, outSource = self:GetRecipeEconomy(recipeID, ownerCharKey)
 		if cost then
 			GameTooltip:AddDoubleLine(L["CRAFT_COST"], ns.FormatMoney(cost), 0.8, 0.8, 0.8, 1, 1, 1)
 		end
@@ -1186,7 +1186,7 @@ function ns:ShowRecipeTooltip(owner, recipeID)
 		end
 		local rec = self:GetRecipeRecord(recipeID)
 		if rec and rec.outputItemID and self.GetItemDisenchantInfo then
-			local deNet, yields, reqEnch = self:GetItemDisenchantInfo(rec.outputItemID)
+			local deNet, yields, reqEnch = self:GetItemDisenchantInfo(rec.outputItemID, ownerCharKey)
 			if yields and #yields > 0 then
 				GameTooltip:AddLine(" ")
 				self:AddDisenchantTooltipLines(GameTooltip, deNet, yields, reqEnch)
